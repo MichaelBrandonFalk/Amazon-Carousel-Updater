@@ -3,6 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -29,6 +30,18 @@ jobs:
         with:
           path: website/dist
           name: github-pages-${{ github.run_attempt }}
+      - name: Wait for the uploaded Pages artifact to become visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            count="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq "[.artifacts[] | select(.name == env.ARTIFACT_NAME and .expired == false)] | length")"
+            if [ "$count" = "1" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "Pages artifact did not become uniquely visible; deployment blocked."
+          exit 1
       - name: Deploy public download page
         id: deployment
         uses: actions/deploy-pages@v4
