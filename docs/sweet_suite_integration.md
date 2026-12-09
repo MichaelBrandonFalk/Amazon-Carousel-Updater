@@ -12,8 +12,10 @@
 | Platform | Stable installed identity | Installed name / executable | Version metadata |
 | --- | --- | --- | --- |
 | macOS universal | CFBundleIdentifier = com.mbf.amazoncarouselupdater | Amazon Carousel Updater V1.12.0.app; executable Contents/MacOS/CarouselUpdater | CFBundleShortVersionString and CFBundleVersion: 1.12.0 |
-| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.12.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion and executable ProductVersion: 1.12.0 |
+| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.12.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion: 1.12.0; executable ProductVersion: 1.12.0.0 (zero-padded native representation) |
 | Linux Mint amd64 DEB | Package amazon-carousel-updater | Desktop name Amazon Carousel Updater; executable amazon-carousel-updater | DEB Version and installed dpkg version: 1.12.0 (no Debian revision currently added) |
+
+The Windows check accepts only the canonical three-part version or that exact version padded with a fourth zero; it rejects other numeric revisions. The sidecar and manifest always use the canonical three-part version.
 
 Windows uses the existing per-user NSIS identity, now explicitly pinned to the same UUID v5 that prior electron-builder versions derived from the unchanged app ID. Its uninstall key is `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\2392c4a5-1d82-5a17-b6ce-56fed1155818`. The installer has never used an MSI ProductCode. No identifiers or executable names were renamed.
 

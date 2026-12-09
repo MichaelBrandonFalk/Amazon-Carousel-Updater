@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $version = (Get-Content VERSION -Raw).Trim()
 $exe = Join-Path $Target "amazon-carousel-updater.exe"
 $metadata = (Get-Item $exe).VersionInfo
-if ($metadata.ProductVersion -ne $version -or $metadata.FileVersion -notin @($version, "$version.0")) { throw "Executable version mismatch: $metadata" }
+if ($metadata.ProductVersion -notin @($version, "$version.0") -or $metadata.FileVersion -notin @($version, "$version.0")) { throw "Executable version mismatch: $metadata" }
 $sidecar = Get-Content (Join-Path $Target "app-version.json") -Raw | ConvertFrom-Json
 if ($sidecar.appId -ne "amazon-carousel-updater" -or $sidecar.version -ne $version) { throw "Invalid portable metadata" }
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\2392c4a5-1d82-5a17-b6ce-56fed1155818"
