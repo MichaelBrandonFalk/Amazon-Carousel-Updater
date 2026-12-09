@@ -190,7 +190,7 @@ async function action(event, command, input) {
 
 async function start() {
   version = (await fs.readFile(path.join(root, 'VERSION'), 'utf8')).trim();
-  if (app.getVersion() !== `${version}.0`) throw Error('App and release versions differ.');
+  if (app.getVersion() !== version) throw Error('App and release versions differ.');
   driver = await fs.readFile(path.join(root, 'Resources/slate_driver.js'), 'utf8');
   if (!selfTest) try {
     const saved = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'preferences.json'), 'utf8'));

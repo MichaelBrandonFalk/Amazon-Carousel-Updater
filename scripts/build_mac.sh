@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 VERSION="$(tr -d '\n' < VERSION)"
+node scripts/check_version.cjs
 bash scripts/build_icons.sh
 APP_NAME="Amazon Carousel Updater V${VERSION}"
 APP="dist/${APP_NAME}.app"
@@ -31,6 +32,7 @@ if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$APP/Content
 /usr/libexec/PlistBuddy -c 'Add :LSMinimumSystemVersion string 12.0' "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :NSHighResolutionCapable bool true' "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$APP/Contents/Info.plist"
+node scripts/write_app_version.cjs "$APP/Contents/MacOS/app-version.json"
 codesign --force --deep --sign - "$APP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Amazon-Carousel-Updater-V${VERSION}-macOS-universal.zip"
 shasum -a 256 "dist/Amazon-Carousel-Updater-V${VERSION}-macOS-universal.zip" > dist/SHA256SUMS.txt

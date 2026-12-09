@@ -13,3 +13,7 @@ local-data/
 *.p12
 *.mobileprovision
 .env*
+
+# Generated from verified published installers during Pages deployment.
+/website/dist/sweet-suite-release.json
+/website/dist/sweet-suite-release.json.tmp

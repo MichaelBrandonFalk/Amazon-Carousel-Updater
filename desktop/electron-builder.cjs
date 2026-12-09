@@ -8,12 +8,14 @@ module.exports = {
   directories: { output: 'dist/desktop' },
   files: ['desktop/**', '!desktop/tests/**', 'Resources/slate_driver.js', 'Resources/slate_fixture.html', 'Resources/report_template.html', 'Resources/app-logo.png', 'VERSION', 'package.json'],
   asar: true,
+  buildVersion: version,
+  extraFiles: [{ from: '.build/app-version.json', to: 'app-version.json' }],
   npmRebuild: false,
   win: {
     target: ['nsis'], icon: 'Resources/app-logo.png',
     artifactName: `Amazon-Carousel-Updater-V${version}-Windows-x64-Setup.\${ext}`
   },
-  nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, runAfterFinish: false },
+  nsis: { guid: '2392c4a5-1d82-5a17-b6ce-56fed1155818', oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, runAfterFinish: false },
   linux: {
     target: ['deb'], icon: 'Resources/app-logo.png', category: 'Utility',
     artifactName: `Amazon-Carousel-Updater-V${version}-Linux-amd64.\${ext}`,

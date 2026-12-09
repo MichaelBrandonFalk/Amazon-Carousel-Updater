@@ -1,4 +1,15 @@
-# V1.11
+# V1.12.0
+
+- Integrate with Sweet Suite Desktop using exact app ID amazon-carousel-updater and a public root sweet-suite-release.json manifest.
+- Use canonical VERSION 1.12.0 across Mac bundle versions, Windows executable/uninstall metadata, DEB metadata, and local app-version.json sidecars. Retain existing bundle ID, NSIS GUID, DEB name, and executable names.
+- Verify metadata and architecture from the final Mac ZIP and installed Windows/Linux packages. Preserve all existing browser/workbook smoke tests, including installed-package checks on both Mint bases.
+- Bind metadata verification to final installer hashes and publish a checked sweet-suite-builds.json release asset. Generate the site manifest only after fetching and hashing actual live public installer bytes.
+- Validate schema, direct public HTTPS URLs, exact SHA-256, independent platform versions, and package identities. Preserve existing release assets unchanged.
+- Use a unique Pages artifact name per workflow attempt to avoid duplicate-artifact failures on job reruns.
+
+Validation: unit/manifest tests, native Mac archive checks and browser tests; Windows and Linux installed-package metadata and smoke tests are required by the checked release workflow. No live Slate saves or publishes are part of validation.
+
+## V1.11
 
 V1.10 passed preflight but was not published: its release was cancelled to incorporate the requested selected-position default. Its tag is retained; no existing release was overwritten.
 

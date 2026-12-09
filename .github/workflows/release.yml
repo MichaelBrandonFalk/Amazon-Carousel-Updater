@@ -17,11 +17,16 @@ jobs:
         run: bash scripts/build_mac.sh
       - name: Test workbook parsing and embedded browser
         run: bash scripts/test.sh
+      - name: Verify final Mac archive metadata
+        run: |
+          python3 scripts/verify_macos.py dist/*.zip
+          cp .build/package-metadata-macos.json dist/
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-universal
           path: |
             dist/*.zip
+            dist/package-metadata-macos.json
           if-no-files-found: error
   desktop:
     strategy:
@@ -67,6 +72,8 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Installer failed: $($install.ExitCode)" }
           $p = Start-Process -FilePath "$target/amazon-carousel-updater.exe" -ArgumentList "--self-test" -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Packaged app self-test failed: $($p.ExitCode)" }
+          ./scripts/verify_windows.ps1 -Target $target -Installer $installer.FullName
+          Copy-Item .build/package-metadata-windows.json dist/desktop/
       - name: Package Linux Mint installer
         if: matrix.platform == 'linux'
         run: npm run dist:linux
@@ -76,18 +83,22 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ./dist/desktop/*.deb
           xvfb-run -a amazon-carousel-updater --self-test
+          python3 scripts/verify_linux.py dist/desktop/*.deb
+          cp .build/package-metadata-linux.json dist/desktop/
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}-x64
           path: |
             dist/desktop/*.exe
             dist/desktop/*.deb
+            dist/desktop/package-metadata-*.json
           if-no-files-found: error
   mint-22-base:
     needs: desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: linux-x64
@@ -97,6 +108,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ./packages/*.deb
           xvfb-run -a amazon-carousel-updater --self-test
+          python3 scripts/verify_linux.py packages/*.deb
   release:
     needs: [mac, desktop, mint-22-base]
     if: github.ref_type == 'tag'
@@ -109,12 +121,17 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Collect checked package metadata and verify final installer hashes
+        run: node scripts/sweet_suite_release.cjs collect dist
       - name: Publish versioned downloads only after all platforms pass
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum dist/*.zip dist/*.exe dist/*.deb | sed 's|dist/||' > dist/SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.exe dist/*.deb dist/SHA256SUMS.txt --title "Amazon Carousel Updater ${GITHUB_REF_NAME}" --notes-file release_notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.exe dist/*.deb dist/SHA256SUMS.txt dist/sweet-suite-builds.json --title "Amazon Carousel Updater ${GITHUB_REF_NAME}" --notes-file release_notes.md --verify-tag
   website:
     needs: release
     if: github.ref_type == 'tag'

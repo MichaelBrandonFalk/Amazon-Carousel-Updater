@@ -96,6 +96,6 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   assert.equal(await guest.webContents.executeJavaScript('JSON.stringify(data.order)===localStorage.getItem("beforeTargetedOrder")'), true);
   assert.equal(await guest.webContents.executeJavaScript('data.saved.at(-1).position'), 4, 'Use the actual position, not Column A, for targeted titles-only saves');
   const ui = await win.webContents.executeJavaScript('({logo:document.querySelector("header img").naturalWidth,version:document.querySelector("#version").textContent,overflow:document.querySelector("header").scrollWidth>document.querySelector("header").clientWidth})');
-  assert.ok(ui.logo > 0); assert.equal(ui.overflow, false); assert.match(ui.version, /^V\d+\.\d+ /);
+  assert.ok(ui.logo > 0); assert.equal(ui.overflow, false); assert.match(ui.version, /^V\d+\.\d+\.\d+ /);
 }
 module.exports = { runSelfTest };
