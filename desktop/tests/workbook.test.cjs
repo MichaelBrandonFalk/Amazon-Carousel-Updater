@@ -42,3 +42,17 @@ test('reject large and malformed workbooks', () => {
   assert.throws(() => parseWorkbook(new Uint8Array(25_000_000)), /smaller than 25 MB/);
   assert.throws(() => parseWorkbook(new Uint8Array([1, 2, 3])));
 });
+test('reject malformed/out-of-range cell references before using them as column keys',()=>{
+ const {unzipSync,strFromU8}=require('fflate');
+ for(const ref of ['A'.repeat(1000)+'1','XFE1','A1048577','A0','1A','']) {
+  const files=unzipSync(workbook());
+  files['xl/worksheets/sheet1.xml']=strToU8(strFromU8(files['xl/worksheets/sheet1.xml']).replace('r="A1"','r="'+ref+'"'));
+  assert.throws(()=>parseWorkbook(zipSync(files)),/Invalid workbook cell reference/);
+ }
+});
+test('normalize canonical Unicode consistently without conflating distinct non-ASCII titles',()=>{
+ const {normalize}=require('../workbook.cjs');
+ assert.equal(normalize('Caf\u00e9 Grace'),normalize('Cafe\u0301 Grace'));
+ assert.notEqual(normalize('La Niña'),normalize('La Nia'));
+ assert.notEqual(normalize('東京'),normalize('京都'));
+});

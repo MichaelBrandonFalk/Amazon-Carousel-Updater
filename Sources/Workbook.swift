@@ -20,7 +20,7 @@ struct RailSheet {
 }
 
 func normalized(_ value: String) -> String {
-    value.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    value.precomposedStringWithCanonicalMapping.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
 }
 
 func railsForPositions(_ value: String, rails: [Rail]) throws -> [Rail] {
@@ -47,6 +47,53 @@ func selectedCarouselOrder(_ existing: [String], rails: [Rail]) throws -> [Strin
     return result
 }
 
+func canonicalTitle(_ target: String) -> String {
+    let aliases = ["whc": "When Hope Calls", "iggyandmrkrik": "Iggy and Mr. Kirk", "acindereallachristmasball": "A Cinderella Christmas Ball", "watchmaker": "Ainsley McGregor Mysteries: A Case for the Watchmaker", "athousandtomorrows": "Karen Kingsburys A Thousand Tomorrows"]
+    return aliases[normalized(target)] ?? target
+}
+func workbookColumn(_ reference: String) throws -> Int {
+    guard reference.range(of: "^[A-Za-z]{1,3}[1-9][0-9]{0,6}$", options: .regularExpression) != nil else { throw AppFailure("Invalid workbook cell reference.") }
+    let letters = reference.uppercased().utf8.prefix { $0 >= 65 && $0 <= 90 }
+    let column = letters.reduce(0) { $0 * 26 + Int($1 - 64) }
+    let row = Int(reference.dropFirst(letters.count)) ?? 0
+    guard column <= 16384, row <= 1048576 else { throw AppFailure("Invalid workbook cell reference.") }
+    return column
+}
+struct RailMove { let name: String; let position: Int; let direction: String }
+func fullCarouselOrder(_ existing: [String], names: [String]) throws -> [String] {
+    let wanted = Set(names.map(normalized))
+    guard wanted.count == names.count else { throw AppFailure("Duplicate target carousel.") }
+    for name in names { guard existing.filter({ normalized($0) == normalized(name) }).count == 1 else { throw AppFailure("Carousel is missing or ambiguous: " + name) } }
+    return names.map { name in existing.first { normalized($0) == normalized(name) }! } + existing.filter { !wanted.contains(normalized($0)) }
+}
+func carouselMoves(_ existing: [String], expected: [String], allowedNames: [String]) throws -> [RailMove] {
+    let allowed = Set(allowedNames.map(normalized)), pinned = normalized("Top 10 in the U.S.")
+    guard normalized(existing.first ?? "") == pinned, normalized(expected.first ?? "") == pinned, !allowed.contains(pinned), existing.filter({ normalized($0) == pinned }).count == 1 else { throw AppFailure("Top 10 must remain uniquely at position 1.") }
+    func counts(_ values: [String]) -> [String: Int] { values.reduce(into: [:]) { $0[normalized($1), default: 0] += 1 } }
+    guard counts(existing) == counts(expected) else { throw AppFailure("Carousel inventory changed.") }
+    for name in allowed { guard existing.filter({ normalized($0) == name }).count == 1 else { throw AppFailure("Selected carousel is missing or ambiguous.") } }
+    guard existing.filter({ !allowed.contains(normalized($0)) }).map(normalized) == expected.filter({ !allowed.contains(normalized($0)) }).map(normalized) else { throw AppFailure("Unselected carousel order changed.") }
+    var current = existing, moves: [RailMove] = []
+    func swap(_ source: Int, _ destination: Int) throws {
+        let name = current[source]
+        guard source > 0, destination > 0, allowed.contains(normalized(name)) else { throw AppFailure("Unsafe carousel move.") }
+        current.swapAt(source, destination)
+        moves.append(RailMove(name: name, position: destination, direction: destination > source ? "down" : "up"))
+    }
+    for index in expected.indices.dropFirst() {
+        if normalized(current[index]) == normalized(expected[index]) { continue }
+        if allowed.contains(normalized(expected[index])) {
+            guard var source = current.indices.dropFirst(index).first(where: { normalized(current[$0]) == normalized(expected[index]) }) else { throw AppFailure("Cannot find the target carousel.") }
+            while source > index { try swap(source, source - 1); source -= 1 }
+        } else {
+            guard var source = current.indices.dropFirst(index).first(where: { !allowed.contains(normalized(current[$0])) }), normalized(current[source]) == normalized(expected[index]) else { throw AppFailure("Unselected carousel order changed.") }
+            while source > index { try swap(source - 1, source); source -= 1 }
+        }
+    }
+    guard current.map(normalized) == expected.map(normalized) else { throw AppFailure("Carousel plan did not converge.") }
+    return moves
+}
+
 private final class XMLReader: NSObject, XMLParserDelegate {
     var start: ((String, [String: String]) -> Void)?
     var end: ((String) -> Void)?
@@ -65,16 +112,18 @@ private final class XMLReader: NSObject, XMLParserDelegate {
 final class WorkbookReader {
     private let url: URL
     private var entries = Set<String>()
+    private var readBytes = 0
     init(url: URL) { self.url = url }
 
     private func unzip(_ args: [String], limit: Int = 32_000_000) throws -> Data {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         task.arguments = args
-        let output = Pipe(), errors = Pipe()
+        let output = Pipe()
         task.standardOutput = output
-        task.standardError = errors
+        task.standardError = FileHandle.nullDevice
         try task.run()
+        defer { if task.isRunning { task.terminate(); task.waitUntilExit() } }
         var data = Data()
         while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
             data.append(chunk)
@@ -87,15 +136,20 @@ final class WorkbookReader {
 
     private func read(_ path: String) throws -> Data {
         guard entries.contains(path), !path.contains("..") else { throw AppFailure("Workbook component is missing or unsafe: \(path)") }
-        return try unzip(["-p", url.path, path])
+        let data = try unzip(["-p", url.path, path])
+        readBytes += data.count
+        guard readBytes <= 128_000_000 else { throw AppFailure("Workbook XML exceeds the supported size.") }
+        return data
     }
 
     func sheets() throws -> [RailSheet] {
+        readBytes = 0
         guard url.pathExtension.lowercased() == "xlsx" else { throw AppFailure("Choose an .xlsx workbook.") }
         let fileSize = (try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
         guard fileSize < 25_000_000 else { throw AppFailure("Choose a workbook smaller than 25 MB.") }
         let listing = try unzip(["-Z1", url.path], limit: 2_000_000)
         entries = Set(String(decoding: listing, as: UTF8.self).split(separator: "\n").map(String.init))
+        guard entries.count <= 20_000 else { throw AppFailure("Workbook has too many ZIP entries.") }
         var relationships: [String: String] = [:]
         let relParser = XMLReader()
         relParser.start = { name, attrs in
@@ -137,12 +191,13 @@ final class WorkbookReader {
     private func parseRows(_ data: Data, strings: [String]) throws -> [[Int: String]] {
         let parser = XMLReader()
         var rows: [[Int: String]] = [], row: [Int: String] = [:]
+        var invalidReference = false
         var column = 0, type = "", value = "", inline = "", capture = "", formula = false
         parser.start = { name, attrs in
             if name == "row" { row = [:] }
             if name == "c" {
-                column = 0
-                for c in attrs["r", default: ""].uppercased().utf8 where c >= 65 && c <= 90 { column = column * 26 + Int(c - 64) }
+                do { column = try workbookColumn(attrs["r", default: ""]) }
+                catch { invalidReference = true; column = 0 }
                 type = attrs["t", default: ""]; value = ""; inline = ""; formula = false
             }
             if name == "f" { formula = true }
@@ -164,6 +219,7 @@ final class WorkbookReader {
             if name == "row" { rows.append(row) }
         }
         try parser.parse(data)
+        guard !invalidReference else { throw AppFailure("Invalid workbook cell reference.") }
         return rows
     }
 

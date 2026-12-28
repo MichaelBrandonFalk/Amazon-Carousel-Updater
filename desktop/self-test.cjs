@@ -13,16 +13,27 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   await win.webContents.executeJavaScript('window.updater.action("modal", false)');
   assert.equal(guest.getVisible(), true);
   const sheet = { name: 'Synthetic weekly sheet', rails: [
-    { position: 1, name: 'Unresolved rail', titles: ['Three', 'Missing Catalog Title', 'One'], dynamic: false },
-    { position: 2, name: 'Romance', titles: ['Target One', 'Target Two', 'Target Three', 'Target Four', 'Target Five', 'Target Six'], dynamic: false },
-    { position: 3, name: 'Faith Favorites', titles: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'], dynamic: false }
+    { position: 2, name: 'Unresolved rail', titles: ['Three', 'Missing Catalog Title', 'One'], dynamic: false },
+    { position: 3, name: 'Romance', titles: ['Target One', 'Target Two', 'Target Three', 'Target Four', 'Target Five', 'Target Six'], dynamic: false },
+    { position: 4, name: 'Faith Favorites', titles: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'], dynamic: false }
   ] };
   setWorkbook(sheet);
   assert.equal(await win.webContents.executeJavaScript('document.querySelector("#move-selected").checked'), true, 'Selected positions must default on');
   await win.webContents.executeJavaScript('act("scope",{mode:"positions",positions:"2-3",name:"",moveSelected:false})');
   assert.equal(await win.webContents.executeJavaScript('document.querySelector("#scope-positions").value'), '2-3');
   assert.equal(await win.webContents.executeJavaScript('document.querySelector("#scope-positions").hidden'), false);
-  await win.webContents.executeJavaScript('act("scope",{mode:"all",positions:"",name:"",moveSelected:false})');
+  engine.statuses.Romance = 'Saved'; engine.entries = [{ kind: 'issue', carousel: 'Romance', reason: 'Keep this report' }]; engine.staged = ['Previous draft'];
+  const editState = await win.webContents.executeJavaScript('(async()=>{await act("state");const field=document.getElementById("scope-positions");field.value="3-4";field.dispatchEvent(new Event("input",{bubbles:true}));await act("state");return {value:field.value,disabled:document.getElementById("publish").disabled};})()');
+  assert.equal(editState.value,'3-4'); assert.equal(editState.disabled,true); assert.equal(engine.staged,null);
+  assert.equal(engine.statuses.Romance,'Saved'); assert.equal(engine.entries.length,1,'Scope changes must keep the previous report');
+  await win.webContents.executeJavaScript('document.getElementById("scope-mode").value="all";scopeChanged()');
+  engine.reset();
+  await guest.webContents.executeJavaScript("window.fixtureAvailabilityNote=true;window.fixtureAvailabilityBeforeRemove=true;window.fixtureDropCount=1;renderEditor('Romance')");
+  const notePins=(await engine.call('pins')).pins;
+  assert.ok(notePins.includes('Existing B')); assert.equal(notePins.some(n=>n.includes('Note:')),false);
+  const unicode=await engine.call('search',{title:'La Niña'});
+  assert.deepEqual(unicode.matches.map(m=>m.title),['La Niña'],'Distinct Unicode catalog titles must stay distinct');
+  await guest.webContents.executeJavaScript("window.fixtureAvailabilityNote=false;window.fixtureAvailabilityBeforeRemove=false;window.fixtureDropCount=0;renderOverview()");
   const originalScopeOrder = (await engine.call('order')).order;
   await engine.stageSelected([{ name: 'Romance', position: originalScopeOrder.length }]);
   await engine.stageSelected([{ name: 'Romance', position: 2 }]);
@@ -77,7 +88,7 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   assert.equal(engine.completed, 3); assert.equal(engine.unresolved.length, 1);
   assert.equal(engine.entries.filter(e => e.kind === 'not_added')[0].title, 'Missing Catalog Title');
   const counts = await guest.webContents.executeJavaScript('({saves:data.saved,published:data.published})');
-  assert.deepEqual(counts.saves.map(item => item.position), [1, 2, 3]); assert.equal(counts.published, 0, 'Run must not publish storefront order');
+  assert.deepEqual(counts.saves.map(item => item.position), [2, 3, 4]); assert.equal(counts.published, 0, 'Run must not publish storefront order');
   assert.ok(await guest.webContents.executeJavaScript('window.fixtureTrustedKeys>0'));
   await guest.webContents.executeJavaScript('window.fixturePublishDelay=9000');
   await engine.publish();
@@ -95,6 +106,10 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   assert.equal(engine.completed, 1); assert.equal(engine.staged, null); assert.equal(engine.statuses.Romance, 'Not selected');
   assert.equal(await guest.webContents.executeJavaScript('JSON.stringify(data.order)===localStorage.getItem("beforeTargetedOrder")'), true);
   assert.equal(await guest.webContents.executeJavaScript('data.saved.at(-1).position'), 4, 'Use the actual position, not Column A, for targeted titles-only saves');
+  engine.preservePositions=false;
+  await engine.updateContent({name:'Romance',position:3,titles:['WHC']});
+  assert.equal(await guest.webContents.executeJavaScript("window.fixtureSearches.includes('When Hope Calls')"),true,'Use workbook aliases for missing catalog titles');
+  assert.equal(engine.statuses.Romance,'Saved');
   const ui = await win.webContents.executeJavaScript('({logo:document.querySelector("header img").naturalWidth,version:document.querySelector("#version").textContent,overflow:document.querySelector("header").scrollWidth>document.querySelector("header").clientWidth})');
   assert.ok(ui.logo > 0); assert.equal(ui.overflow, false); assert.match(ui.version, /^V\d+\.\d+\.\d+ /);
 }

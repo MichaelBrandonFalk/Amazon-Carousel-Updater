@@ -24,11 +24,11 @@ function fakeAdapter(rejectPublish = false) {
     return {};
   } };
 }
-const sheet = { name: 'Week', rails: [{ name: 'Romance', position: 1, titles: ['Title'], dynamic: false }] };
+const sheet = { name: 'Week', rails: [{ name: 'Romance', position: 2, titles: ['Title'], dynamic: false }] };
 test('order-only keeps Top 10, preserves extra rails and waits for separate publish', async () => {
   const adapter = fakeAdapter(), engine = new Engine(adapter);
   await engine.run(sheet, false);
-  assert.deepEqual(engine.staged, [reservedRail, 'Romance']);
+  assert.deepEqual(engine.staged, [reservedRail, 'Romance', 'Extras']);
   assert.deepEqual(adapter.calls.filter(c => !['resume', 'state', 'order', 'moveRail', 'overviewSnapshot', 'freshOverview'].includes(c)), []);
   await engine.publish(); assert.equal(engine.status, 'Published and verified');
   await engine.run(sheet, false); assert.equal(engine.staged, null);
@@ -43,7 +43,7 @@ test('missing rails are logged and remaining identified carousels still run', as
   const processed = []; engine.updateContent = async rail => processed.push(rail.name);
   await engine.run({ name: 'Week', rails: [{ name: 'Missing', position: 2, titles: ['Title'] }, ...sheet.rails] }, true);
   assert.deepEqual(processed, ['Romance']); assert.equal(engine.statuses.Missing, 'Skipped: missing carousel'); assert.equal(engine.busy, false);
-  assert.deepEqual(engine.staged, [reservedRail, 'Romance']); assert.equal(engine.entries.filter(e => e.carousel === 'Missing').length, 1);
+  assert.deepEqual(engine.staged, [reservedRail, 'Romance', 'Extras']); assert.equal(engine.entries.filter(e => e.carousel === 'Missing').length, 1);
 });
 test('stop is honored before the next operation', async () => {
   const engine = new Engine(fakeAdapter()); await engine.stop();
@@ -96,7 +96,7 @@ function contentEngine({ chooseFailure = false, unsafeAddition = false, seasonFa
     if (command === 'moveTitle') { const from = pins.indexOf(input.title); pins.splice(input.position, 0, pins.splice(from, 1)[0]); }
     if (command === 'titleCheck') return { pins: pins.slice(), ok: JSON.stringify(pins.slice(0, input.targets.length)) === JSON.stringify(input.targets) && preservesExtras(input.before, pins, input.targets) };
     if (command === 'state') return { navigationReady: true };
-    if (command === 'order') return { order: [reservedRail, 'Other rail', 'Synthetic'] };
+    if (command === 'order' || command === 'overviewSnapshot') return { order: [reservedRail, 'Other rail', 'Synthetic'] };
     if (command === 'schedule') { positions.push(input.position); writes.push(pins.slice()); }
     return {};
   } };
@@ -211,4 +211,47 @@ test('targeted full update includes selected sheet positions unless titles-only 
   await engine.run({ name: 'Week', rails: [{ name: 'Romance', position: 2, titles: ['A'] }] }, true, { scope: { mode: 'one', name: 'Romance' } });
   assert.deepEqual(processed, ['Romance']); assert.equal(engine.preservePositions, false);
   assert.deepEqual(engine.staged, [reservedRail, 'Romance', 'Extras']);
+});
+test('publishing blocks changes to extra rails after staging the leading workbook rows',async()=>{
+ const adapter=fakeAdapter(),original=adapter.call,engine=new Engine(adapter);
+ await engine.run(sheet,false);
+ adapter.call=async(cmd,input)=>cmd==='order'?{order:[...engine.staged,'Unexpected rail']}:original(cmd,input);
+ await assert.rejects(engine.publish(),/Order changed since verification/);
+ assert.equal(adapter.calls.includes('publishStorefront'),false);
+});
+test('unexpected whole-list mutation during an arrow click blocks staging',async()=>{
+ const adapter=fakeAdapter(),original=adapter.call,engine=new Engine(adapter);
+ adapter.call=async(cmd,input)=>{const result=await original(cmd,input);return cmd==='moveRail'?{order:[...result.order,'Unexpected rail']}:result;};
+ await assert.rejects(engine.run(sheet,false),/inventory\/order changed/);
+ assert.equal(engine.staged,null);assert.equal(adapter.calls.includes('publishStorefront'),false);
+});
+test('known workbook aliases are expanded for catalog search when not pinned yet',async()=>{
+ const run=contentEngine(),original=run.engine.adapter.call;
+ run.engine.adapter.call=async(cmd,input)=>{
+  if(cmd==='search'){assert.equal(input.title,'When Hope Calls');return{matchType:'season1',matches:[{title:'When Hope Calls - Season 1'}]};}
+  return original(cmd,input);
+ };
+ await run.engine.updateContent({name:'Synthetic',position:4,titles:['WHC']});
+ assert.equal(run.pins()[0],'When Hope Calls - Season 1');assert.equal(run.writes.length,1);
+ assert.equal(run.engine.entries[0].title,'WHC');
+});
+test('titles-only run never claims order was preserved after a verified save changes it',async()=>{
+ const engine=new Engine(fakeAdapter());
+ engine.updateContent=async rail=>{engine.phase='complete';engine.positionIssue=true;engine.completed++;throw Error('Content saved, but storefront order changed');};
+ await engine.run({name:'Week',rails:[{name:'Romance',position:2,titles:['Title']}]},true,{scope:{mode:'one',name:'Romance'},moveSelected:false});
+ assert.match(engine.status,/review changed storefront order/);assert.doesNotMatch(engine.status,/order preserved/);
+ assert.equal(engine.statuses.Romance,'Saved; follow-up issue');
+});
+test('a sheet position of 1 is rejected before opening or saving a content editor',async()=>{
+ const run=contentEngine();let opened=false;run.engine.open=async()=>{opened=true;};
+ await assert.rejects(run.engine.updateContent({name:'Synthetic',position:1,titles:['Found A']}),/reserved for Top 10/);
+ assert.equal(opened,false);assert.equal(run.writes.length,0);
+});
+
+test('titles-only scheduling uses a settled complete overview rather than a partial first render',async()=>{
+ const run=contentEngine(),original=run.engine.adapter.call;
+ run.engine.preservePositions=true;
+ run.engine.adapter.call=async(cmd,input)=>cmd==='order'?{order:[reservedRail]}:original(cmd,input);
+ await run.engine.updateContent({name:'Synthetic',position:8,titles:['Found A']});
+ assert.deepEqual(run.positions,[3]);assert.equal(run.writes.length,1);
 });

@@ -4,16 +4,16 @@
 - Name: Amazon Carousel Updater
 - Manifest: https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/sweet-suite-release.json
 - Download page: https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/
-- Canonical release source: VERSION (1.12.0); next minor release 1.13.0.
+- Canonical release source: VERSION (1.13.0); next minor release 1.14.0.
 - Edition: one app; no variant field is needed.
 
 ## Installed identity and detection
 
 | Platform | Stable installed identity | Installed name / executable | Version metadata |
 | --- | --- | --- | --- |
-| macOS universal | CFBundleIdentifier = com.mbf.amazoncarouselupdater | Amazon Carousel Updater V1.12.0.app; executable Contents/MacOS/CarouselUpdater | CFBundleShortVersionString and CFBundleVersion: 1.12.0 |
-| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.12.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion: 1.12.0; executable ProductVersion: 1.12.0.0 (zero-padded native representation) |
-| Linux Mint amd64 DEB | Package amazon-carousel-updater | Desktop name Amazon Carousel Updater; executable amazon-carousel-updater | DEB Version and installed dpkg version: 1.12.0 (no Debian revision currently added) |
+| macOS universal | CFBundleIdentifier = com.mbf.amazoncarouselupdater | Amazon Carousel Updater V1.13.0.app; executable Contents/MacOS/CarouselUpdater | CFBundleShortVersionString and CFBundleVersion: 1.13.0 |
+| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.13.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion: 1.13.0; executable ProductVersion: 1.13.0.0 (zero-padded native representation) |
+| Linux Mint amd64 DEB | Package amazon-carousel-updater | Desktop name Amazon Carousel Updater; executable amazon-carousel-updater | DEB Version and installed dpkg version: 1.13.0 (no Debian revision currently added) |
 
 The Windows check accepts only the canonical three-part version or that exact version padded with a fourth zero; it rejects other numeric revisions. The sidecar and manifest always use the canonical three-part version.
 
@@ -23,13 +23,13 @@ Windows uses the existing per-user NSIS identity, now explicitly pinned to the s
 
 Recognize Amazon Carousel Updater, versioned Mac bundle/display names such as Amazon Carousel Updater V1.11, and Windows uninstall names such as Amazon Carousel Updater 1.11.0. Mac CFBundleIdentifier, Windows NSIS GUID/AppUserModelID, Linux package name, and executable names remain stable across these releases.
 
-The exact public V1.11 Mac ZIP was inspected: both Mac bundle version fields contain 1.11, not canonical three-part 1.11.0. Existing legacy metadata is not rewritten. Sweet Suite may normalize a detected two-part legacy Mac version to three parts in its own reader. Windows/Linux public V1.11 used npm package version 1.11.0; V1.12.0 introduces explicit installed-metadata validation across all platforms. Historical release bytes remain unchanged.
+The exact public V1.11 Mac ZIP was inspected: both Mac bundle version fields contain 1.11, not canonical three-part 1.11.0. Existing legacy metadata is not rewritten. Sweet Suite may normalize a detected two-part legacy Mac version to three parts in its own reader. Windows/Linux public V1.11 used npm package version 1.11.0; V1.12.0 introduced explicit installed-metadata validation across all platforms. Historical release bytes remain unchanged.
 
 ## Portable / installed layout
 
-All new packages carry the local JSON `{"appId":"amazon-carousel-updater","version":"1.12.0"}` beside the executable:
+All new packages carry the local JSON `{"appId":"amazon-carousel-updater","version":"1.13.0"}` beside the executable:
 
-- Mac ZIP: `Amazon Carousel Updater V1.12.0.app/Contents/MacOS/app-version.json`. This is inside the signed app bundle, adjacent to CarouselUpdater, not beside the outer .app directory.
+- Mac ZIP: `Amazon Carousel Updater V1.13.0.app/Contents/MacOS/app-version.json`. This is inside the signed app bundle, adjacent to CarouselUpdater, not beside the outer .app directory.
 - Windows installed NSIS app: `<install folder>\app-version.json`, beside amazon-carousel-updater.exe. There is no separate portable Windows ZIP/EXE distribution.
 - Linux installed DEB: `/opt/Amazon Carousel Updater/app-version.json`, beside amazon-carousel-updater. `/usr/bin/amazon-carousel-updater` resolves to that executable. There is no AppImage/tarball distribution.
 
@@ -37,7 +37,7 @@ New Mac builds are detectable through Info.plist even when merely extracted from
 
 ## Checked release process
 
-1. Advance VERSION with `python3 scripts/new_version.py 1.13.0`. It synchronizes package.json and package-lock.json; the validator rejects competing versions and 0.0.0.
+1. Advance VERSION with `python3 scripts/new_version.py 1.14.0`. It synchronizes package.json and package-lock.json; the validator rejects competing versions and 0.0.0.
 2. Preserve the existing workbook/browser smoke tests. Verify final archive or installed metadata on Mac, Windows, and Ubuntu 22.04/24.04 (the Mint 21/22 bases).
 3. Upload package metadata reports with their exact installer SHA-256 values. Before publishing, verify the installer bytes still match those reports.
 4. Publish new versioned installers, SHA256SUMS.txt, and sweet-suite-builds.json after every gate passes. Never replace old assets.

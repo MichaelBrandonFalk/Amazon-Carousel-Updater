@@ -1,5 +1,5 @@
 const { normalize } = require('./workbook.cjs');
-const { selectRails, selectedOrder } = require('./scope.cjs');
+const { selectRails, selectedOrder, railMoves, fullOrder } = require('./scope.cjs');
 const reservedRail = 'Top 10 in the U.S.';
 const aliases = { whc: 'When Hope Calls', iggyandmrkrik: 'Iggy and Mr. Kirk', acindereallachristmasball: 'A Cinderella Christmas Ball', watchmaker: 'Ainsley McGregor Mysteries: A Case for the Watchmaker', athousandtomorrows: 'Karen Kingsburys A Thousand Tomorrows' };
 const skipContent = rail => rail.dynamic || !rail.titles.length || normalize(rail.name) === 'leavingsoon';
@@ -22,7 +22,7 @@ class Engine {
   }
   emit() { this.changed(); }
   log(message) { this.logs.push(message); this.emit(); }
-  reset() { this.entries = []; this.activeCarousel = ''; this.statuses = {}; this.completed = 0; this.unresolved = []; this.staged = null; this.progress = 0; this.emit(); }
+  reset() { this.phase = ''; this.activeTitle = ''; this.positionIssue = false; this.entries = []; this.activeCarousel = ''; this.statuses = {}; this.completed = 0; this.unresolved = []; this.staged = null; this.progress = 0; this.emit(); }
   check() { if (this.cancelled) throw Error('Stopped. Saves already submitted to Amazon remain applied.'); }
   async pause(ms) { this.check(); await new Promise(resolve => setTimeout(resolve, ms)); this.check(); }
   async call(command, input = {}) { this.check(); return this.adapter.call(command, input); }
@@ -71,8 +71,9 @@ class Engine {
     if (state.dialog) throw Error('Unable to recover a clean Overview. Stopped before further changes.');
     this.phase = '';
   }
-  async open(rail) {
-    await this.wait('overview'); await this.call('open', { name: rail.name });
+  async open(rail, prepared = false) {
+    await this.wait('overview');
+    if (!prepared) await this.call('overviewSnapshot', { names: [reservedRail, rail.name] }); await this.call('open', { name: rail.name });
     const state = await this.call('waitEditor', { name: rail.name });
     if (normalize(state.editorName) !== normalize(rail.name)) throw Error(`Opened ${state.editorName}, expected ${rail.name}.`);
     await this.call('resume');
@@ -91,10 +92,10 @@ class Engine {
   }
   async updateContent(rail) {
     this.phase = 'open'; this.activeTitle = '';
-    const orderBefore = this.preservePositions ? (await this.call('order')).order : null;
+    const orderBefore = this.preservePositions ? (await this.call('overviewSnapshot', { names: [reservedRail, rail.name] })).order : null;
     const savePosition = orderBefore ? orderBefore.findIndex(n => normalize(n) === normalize(rail.name)) + 1 : rail.position;
-    if (savePosition < 2 && this.preservePositions) throw Error('Cannot identify the current carousel position.');
-    this.statuses[rail.name] = 'Checking'; this.emit(); await this.open(rail);
+    if (!Number.isInteger(savePosition) || savePosition < 2 || savePosition > 1000) throw Error('Position 1 is reserved for Top 10; use a valid carousel position from 2 to 1000.');
+    this.statuses[rail.name] = 'Checking'; this.emit(); await this.open(rail, !!orderBefore);
     const before = (await this.call('pins')).pins, targets = [], additions = [];
     let working = before.slice(); const warningStart = this.unresolved.length;
     for (const title of rail.titles) {
@@ -105,7 +106,7 @@ class Engine {
         if (normalize(existing) !== normalize(title)) this.log(`${rail.name}: ${title} -> ${existing}`);
       } else {
         let result;
-        try { result = await this.call('search', { title }); }
+        try { result = await this.call('search', { title: aliases[normalize(title)] || title }); }
         catch (error) { this.check(); await this.unresolvedTitle(rail, title, error.message); continue; }
         if (result.matches.length !== 1) {
           await this.unresolvedTitle(rail, title, result.reason || 'no unique catalog match'); continue;
@@ -158,41 +159,28 @@ class Engine {
     if (!saved.ok) throw Error(`Saved titles did not verify on ${rail.name}: ${saved.detail}. Check Slate.`);
     this.completed++; this.statuses[rail.name] = partial ? 'Saved (partial)' : 'Saved'; this.log(`${rail.name}: saved and verified ${targets.length}/${rail.titles.length} matched titles (storefront position ${savePosition}, Column A ${rail.position}); all existing titles preserved.`);
     this.phase = 'complete'; await this.overview();
-    if (orderBefore && !sameOrder((await this.call('order')).order, orderBefore)) throw Error('Content saved, but storefront order changed during the targeted update. Review it before publishing.');
+    if (orderBefore && !sameOrder((await this.call('overviewSnapshot', { names: [reservedRail, rail.name], minimumRows: orderBefore.length })).order, orderBefore)) { this.positionIssue = true; throw Error('Content saved, but storefront order changed during the targeted update. Review it before publishing.'); }
+  }
+  async applyOrder(order, expected, names) {
+    for (const move of railMoves(order, expected, names)) {
+      const source=order.findIndex(n=>normalize(n)===normalize(move.name));
+      const predicted=order.slice(); [predicted[source],predicted[move.position]]=[predicted[move.position],predicted[source]];
+      order=(await this.call('moveRail',move)).order;
+      if(!sameOrder(order,predicted)) throw Error('Carousel inventory/order changed during reordering. Nothing was published.');
+    }
+    if(!sameOrder(order,expected)) throw Error('Complete carousel order did not verify.');
+    return expected;
   }
   async stage(target) {
-    let order = (await this.call('order')).order;
-    if (normalize(order[0]) !== normalize(reservedRail)) throw Error('Top 10 is not first. Place it first manually before running.');
-    for (let position = 1; position < target.length; position++) {
-      const name = target[position]; let moves = 0;
-      while (order.findIndex(n => normalize(n) === normalize(name)) > position) {
-        if (++moves > order.length) throw Error(`Reorder did not converge for ${name}.`);
-        order = (await this.call('moveRail', { name, position })).order;
-      }
-      if (normalize(order[position] || '') !== normalize(name)) throw Error(`Could not place ${name} in the expected storefront slot.`);
-    }
-    this.log('Storefront order staged. Extra rails preserved after the sheet rails.');
+    const order=(await this.call('order')).order;
+    const expected=fullOrder(order,target);
+    await this.applyOrder(order,expected,target.slice(1));
+    this.log('Complete storefront order verified; extra rails preserved.');
+    return expected;
   }
   async stageSelected(rails) {
-    let order = (await this.call('order')).order;
-    const expected = selectedOrder(order, rails);
-    if (sameOrder(order, expected)) return expected;
-    for (const rail of rails) {
-      let moves = 0;
-      while (order.findIndex(n => normalize(n) === normalize(rail.name)) < order.length - 1) {
-        if (++moves > order.length) throw Error('Selected-carousel reorder did not converge.');
-        order = (await this.call('moveRail', { name: rail.name, position: order.length - 1, direction: 'down' })).order;
-      }
-    }
-    for (const rail of [...rails].sort((a, b) => a.position - b.position)) {
-      let moves = 0;
-      while (order.findIndex(n => normalize(n) === normalize(rail.name)) > rail.position - 1) {
-        if (++moves > order.length) throw Error('Selected-carousel reorder did not converge.');
-        order = (await this.call('moveRail', { name: rail.name, position: rail.position - 1 })).order;
-      }
-    }
-    if (!sameOrder(order, expected)) throw Error('Selected-carousel order did not verify. Nothing was published.');
-    return expected;
+    const order=(await this.call('order')).order;
+    return this.applyOrder(order,selectedOrder(order,rails),rails.map(r=>r.name));
   }
   async run(sheet, full, options = {}) {
     if (this.busy) throw Error('An update is already running.');
@@ -219,14 +207,14 @@ class Engine {
       if (this.preservePositions) { target = null; this.staged = null; }
       else {
         if (targeted) target = await this.stageSelected(remaining);
-        else { target = [reservedRail, ...remaining.map(r => r.name)]; await this.stage(target); }
+        else { target = await this.stage([reservedRail, ...remaining.map(r => r.name)]); }
         this.staged = (await this.call('state')).publishEnabled ? target : null;
       }
-      this.progress = 100; this.status = this.preservePositions ? 'Selected content updates complete - storefront order preserved' : (this.staged ? 'Order verified - ready to publish' : 'Complete - order already matches');
+      this.progress = 100; this.status = this.preservePositions ? (this.positionIssue ? 'Selected content complete - review changed storefront order' : 'Selected content updates complete - storefront order preserved') : (this.staged ? 'Order verified - ready to publish' : 'Complete - order already matches');
       const issues = this.entries.filter(e => e.kind === 'issue').length;
       if (issues) this.status += ` - ${issues} carousel issues`;
       if (this.unresolved.length) this.status += ` - ${this.unresolved.length} unresolved`;
-      this.log(this.staged ? 'Click Publish Order to apply the verified draft.' : 'No storefront order changes needed.');
+      this.log(this.staged ? 'Click Publish Order to apply the verified draft.' : (this.positionIssue ? 'Storefront order changed unexpectedly; review the report.' : 'No storefront order changes needed.'));
     } catch (error) { this.staged = null; this.status = this.cancelled ? 'Stopped' : 'Needs attention'; this.entries.push({ kind: 'issue', carousel: this.activeCarousel || 'Run', reason: error.message }); this.log(error.message); throw error; }
     finally { this.busy = false; this.emit(); }
   }
@@ -235,7 +223,7 @@ class Engine {
     const target = this.staged.slice(); this.busy = true; this.cancelled = false; this.emit();
     try {
       const expected = (await this.call('order')).order;
-      if (!sameOrder(expected.slice(0, target.length), target)) throw Error('Order changed since verification. Run the update again.');
+      if (!sameOrder(expected, target)) throw Error('Order changed since verification. Run the update again.');
       this.staged = null;
       this.status = 'Publishing - waiting for Slate confirmation'; this.emit();
       await this.call('publishStorefront');

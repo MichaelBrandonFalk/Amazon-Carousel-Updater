@@ -6,7 +6,7 @@ let defaultStorefront = "https://slate.amazon.com/merchandising/ui/amzn1.dv.chan
 let reservedRail = "Top 10 in the U.S."
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, WKNavigationDelegate, WKUIDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKUIDelegate {
     var window: NSWindow!
     var webView: WKWebView!
     var table = NSTableView()
@@ -19,6 +19,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     var moveSelected = NSButton(checkboxWithTitle: "Use sheet positions for selected carousels", target: nil, action: nil)
     var scopeHint = NSTextField(wrappingLabelWithString: "")
     var preservePositions = false
+    var positionIssue = false
     var runScope = "All carousels"
     var startButton = NSButton()
     var stopButton = NSButton()
@@ -157,8 +158,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         mode.selectedSegment = 0; mode.target = self; mode.action = #selector(scopeChanged); sidebar.addArrangedSubview(mode)
         scopePopup.addItems(withTitles: ["All carousels", "Column A positions", "One carousel"])
         scopePopup.target = self; scopePopup.action = #selector(scopeChanged)
-        scopePositions.placeholderString = "5-10 or 5,7,10"; scopePositions.setAccessibilityLabel("Column A positions")
-        scopeCarousel.setAccessibilityLabel("Choose one carousel")
+        scopePositions.placeholderString = "5-10 or 5,7,10"; scopePositions.setAccessibilityLabel("Column A positions"); scopePositions.delegate = self
+        scopeCarousel.setAccessibilityLabel("Choose one carousel"); scopeCarousel.target = self; scopeCarousel.action = #selector(scopeChanged)
         moveSelected.target = self; moveSelected.action = #selector(scopeChanged); moveSelected.font = .systemFont(ofSize: 11); moveSelected.state = .on
         let scopeBox = NSStackView(views: [scopePopup, scopePositions, scopeCarousel, moveSelected]); scopeBox.orientation = .vertical; scopeBox.alignment = .leading; scopeBox.spacing = 5; scopeBox.detachesHiddenViews = true
         sidebar.addArrangedSubview(scopeBox)
@@ -309,9 +310,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         table.reloadData(); statusLabel.stringValue = "\(selectedSheet?.rails.count ?? 0) rails • Top 10 stays first"
         updateControls()
     }
-    @objc func openSlate() { guard !busy, let url = URL(string: storefront) else { return }; webView.load(URLRequest(url: url)) }
-    @objc func goBack() { if !busy { webView.goBack() } }
-    @objc func refreshPage() { if !busy { webView.reload() } }
+    @objc func openSlate() { guard !busy, let url = URL(string: storefront) else { return }; scopeChanged(); webView.load(URLRequest(url: url)) }
+    @objc func goBack() { if !busy { scopeChanged(); webView.goBack() } }
+    @objc func refreshPage() { if !busy { scopeChanged(); webView.reload() } }
     @objc func setStorefront() {
         guard !busy else { return }
         let alert = NSAlert(); alert.messageText = "Slate storefront"
@@ -338,6 +339,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         moveSelected.isEnabled = !busy && mode.selectedSegment == 0
         scopeHint.stringValue = scopePopup.indexOfSelectedItem == 0 ? "Content saves apply immediately. Publish Order applies the final storefront order." : (mode.selectedSegment == 1 ? "Only selected carousels move; unselected titles are untouched." : (moveSelected.state == .on ? "Selected contents update; Schedule uses Column A positions." : "Only selected titles change. Current storefront order is kept."))
     }
+    func controlTextDidChange(_ notification: Notification) { if (notification.object as? NSTextField) === scopePositions { scopeChanged() } }
     @objc func scopeChanged() { stagedOrder = nil; updateControls() }
     func selectedScopeRails(_ rails: [Rail]) throws -> [Rail] {
         if scopePopup.indexOfSelectedItem == 0 { return rails }
@@ -419,8 +421,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         }
         throw AppFailure("Slate did not finish loading \(flag). Check the browser and retry.")
     }
-    func openEditor(_ rail: Rail) async throws {
+    func openEditor(_ rail: Rail, prepared: Bool = false) async throws {
         _ = try await waitForState("overview")
+        if !prepared { _ = try await call("overviewSnapshot", ["names": [reservedRail, rail.name]]) }
         _ = try await call("open", ["name": rail.name])
         let state = try await call("waitEditor", ["name": rail.name])
         let actualName = state["editorName"] as? String ?? ""
@@ -464,6 +467,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             alert.addButton(withTitle: "Run Full Update"); alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
+        positionIssue = false
         busy = true; cancelled = false; stagedOrder = nil; completedRails = 0; verifiedDrafts = 0; unresolved = []; statuses = [:]
         logs = []; log("NEW RUN: \(testOnly ? "no-save test" : (full ? "full update" : "order only")) • \(workbookName)"); updateControls()
         reportEntries = []; activeCarousel = ""
@@ -500,29 +504,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 var target = [reservedRail] + remaining.map(\.name)
                 if targeted && !preservePositions { target = try await stageSelectedOrder(remaining) }
                 if testOnly {
-                    if !targeted { try await stageOrder(target) }
+                    if !targeted { target = try await stageOrder(target) }
                     log(targeted ? "TEST VERIFIED: selected scope checked; no publish submitted." : "TEST VERIFIED: complete storefront carousel order, Top 10 first, and extra rails preserved; no publish submitted.")
                     try await freshOverview()
                     statusLabel.stringValue = "Test complete • \(verifiedDrafts) drafts verified • \(unresolved.count) unresolved • \(reportEntries.filter { $0["kind"] as? String == "issue" }.count) carousel issues"
                     log("TEST COMPLETE: no carousel or storefront saves were submitted; final unsaved draft discarded.")
+                    progress.doubleValue = 100
                     busy = false; self.testOnly = false; table.reloadData(); updateControls(); return
                 }
                 try await returnToOverview()
-                if !targeted { try await stageOrder(target) }
+                if !targeted { target = try await stageOrder(target) }
                 let state = try await call("state")
                 let pending = !preservePositions && state["publishEnabled"] as? Bool == true
                 stagedOrder = pending ? target : nil
                 progress.doubleValue = 100
-                statusLabel.stringValue = preservePositions ? "Selected content complete • Storefront order kept" : (pending ? "Finished • Order ready to publish" : "Complete • Order already matches")
+                statusLabel.stringValue = preservePositions ? (positionIssue ? "Selected content complete • Review changed storefront order" : "Selected content complete • Storefront order kept") : (pending ? "Finished • Order ready to publish" : "Complete • Order already matches")
                 let issues = reportEntries.filter { $0["kind"] as? String == "issue" }.count
                 if issues > 0 { statusLabel.stringValue += " • \(issues) carousel issues" }
                 if !unresolved.isEmpty { statusLabel.stringValue += " • \(unresolved.count) unresolved" }
-                log(pending ? "Final order verified in the editor. Click Publish Order to apply it." : "No storefront order changes needed.")
+                log(pending ? "Final order verified in the editor. Click Publish Order to apply it." : (positionIssue ? "Storefront order changed unexpectedly; review the report." : "No storefront order changes needed."))
             } catch {
                 statusLabel.stringValue = cancelled ? "Stopped" : "Needs attention"
                 reportEntries.append(["kind": "issue", "carousel": activeCarousel.isEmpty ? "Run" : activeCarousel, "reason": error.localizedDescription])
                 log(error.localizedDescription)
-                if !cancelled { showError(error) }
+                if !cancelled && !selfTest { showError(error) }
             }
             busy = false; self.testOnly = false; updateControls()
         }
@@ -554,8 +559,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         contentPhase = ""
     }
     func resolveExisting(_ target: String, pins: [String]) -> String? {
-        let aliases = ["whc": "When Hope Calls", "iggyandmrkrik": "Iggy and Mr. Kirk", "acindereallachristmasball": "A Cinderella Christmas Ball", "watchmaker": "Ainsley McGregor Mysteries: A Case for the Watchmaker", "athousandtomorrows": "Karen Kingsburys A Thousand Tomorrows"]
-        let canonical = aliases[normalized(target)] ?? target
+        let canonical = canonicalTitle(target)
         if let exact = pins.first(where: { normalized($0) == normalized(canonical) }) { return exact }
         func base(_ value: String) -> String {
             normalized(value.replacingOccurrences(of: "[\\s:,-]+season\\s*\\d+.*$", with: "", options: .regularExpression.union(.caseInsensitive)))
@@ -565,14 +569,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     }
     func updateContent(_ rail: Rail) async throws {
         contentPhase = "open"; activeTitle = ""
-        let orderBefore = preservePositions ? (try await call("order")["order"] as? [String] ?? []) : nil
+        let orderBefore = preservePositions ? (try await call("overviewSnapshot", ["names": [reservedRail, rail.name]])["order"] as? [String] ?? []) : nil
         let savePosition: Int
         if let orderBefore = orderBefore {
             guard let index = orderBefore.firstIndex(where: { normalized($0) == normalized(rail.name) }), index > 0 else { throw AppFailure("Cannot identify the current carousel position.") }
             savePosition = index + 1
         } else { savePosition = rail.position }
+        guard savePosition >= 2, savePosition <= 1000 else { throw AppFailure("Position 1 is reserved for Top 10; use a valid carousel position from 2 to 1000.") }
         statuses[rail.name] = "Checking"; table.reloadData()
-        try await openEditor(rail)
+        try await openEditor(rail, prepared: orderBefore != nil)
         let before = try await call("pins")["pins"] as? [String] ?? []
         var targets: [String] = []
         var additions: [String] = []
@@ -585,7 +590,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 if normalized(resolved) != normalized(title) { log("\(rail.name): \(title) → \(resolved)") }
             } else {
                 let result: [String: Any]
-                do { result = try await call("search", ["title": title]) }
+                do { result = try await call("search", ["title": canonicalTitle(title)]) }
                 catch { try checkCancelled(); try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
                 let matches = result["matches"] as? [[String: Any]] ?? []
                 guard matches.count == 1, let match = matches.first?["title"] as? String else {
@@ -650,8 +655,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         log("\(rail.name): saved and verified \(targets.count)/\(rail.titles.count) matched titles (storefront position \(savePosition), Column A \(rail.position)); all existing titles preserved.")
         contentPhase = "complete"; try await returnToOverview()
         if let orderBefore = orderBefore {
-            let afterOrder = try await call("order")["order"] as? [String] ?? []
-            guard afterOrder.map(normalized) == orderBefore.map(normalized) else { throw AppFailure("Content saved, but storefront order changed during the targeted update. Review it before publishing.") }
+            let afterOrder = try await call("overviewSnapshot", ["names": [reservedRail, rail.name], "minimumRows": orderBefore.count])["order"] as? [String] ?? []
+            guard afterOrder.map(normalized) == orderBefore.map(normalized) else { positionIssue = true; throw AppFailure("Content saved, but storefront order changed during the targeted update. Review it before publishing.") }
         }
     }
     func unresolvedTitle(_ rail: Rail, title: String, detail: String) async throws {
@@ -669,43 +674,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         return before.filter { !targetSet.contains($0) } == after.filter { !targetSet.contains($0) }
     }
 
-    func stageOrder(_ target: [String]) async throws {
-        var order = try await call("order")["order"] as? [String] ?? []
-        guard normalized(order.first ?? "") == normalized(reservedRail) else { throw AppFailure("Top 10 is not first. Place it first manually before running.") }
-        for (index, name) in target.enumerated().dropFirst() {
-            var moves = 0
-            while let source = order.firstIndex(where: { normalized($0) == normalized(name) }), source > index {
-                try checkCancelled()
-                guard moves < order.count else { throw AppFailure("Reorder did not converge for \(name).") }
-                order = try await call("moveRail", ["name": name, "position": index])["order"] as? [String] ?? []
-                moves += 1
-            }
-            guard order.indices.contains(index), normalized(order[index]) == normalized(name) else { throw AppFailure("Could not place \(name) in the expected storefront slot.") }
+    func applyOrder(_ initial: [String], expected: [String], names: [String]) async throws -> [String] {
+        var order = initial
+        for move in try carouselMoves(order, expected: expected, allowedNames: names) {
+            let source = order.firstIndex { normalized($0) == normalized(move.name) }!
+            var predicted = order; predicted.swapAt(source, move.position)
+            order = try await call("moveRail", ["name": move.name, "position": move.position, "direction": move.direction])["order"] as? [String] ?? []
+            guard order.map(normalized) == predicted.map(normalized) else { throw AppFailure("Carousel inventory/order changed during reordering. Nothing was published.") }
         }
-        log("Storefront order staged. Extra rails preserved after the sheet rails.")
+        guard order.map(normalized) == expected.map(normalized) else { throw AppFailure("Complete carousel order did not verify.") }
+        return expected
+    }
+    func stageOrder(_ target: [String]) async throws -> [String] {
+        let order = try await call("order")["order"] as? [String] ?? []
+        let expected = try fullCarouselOrder(order, names: target)
+        _ = try await applyOrder(order, expected: expected, names: Array(target.dropFirst()))
+        log("Complete storefront order verified; extra rails preserved.")
+        return expected
     }
     func stageSelectedOrder(_ rails: [Rail]) async throws -> [String] {
-        var order = try await call("order")["order"] as? [String] ?? []
-        let expected = try selectedCarouselOrder(order, rails: rails)
-        if order.map(normalized) == expected.map(normalized) { return expected }
-        for rail in rails {
-            var moves = 0
-            while let source = order.firstIndex(where: { normalized($0) == normalized(rail.name) }), source < order.count - 1 {
-                guard moves < order.count else { throw AppFailure("Selected-carousel reorder did not converge.") }
-                order = try await call("moveRail", ["name": rail.name, "position": order.count - 1, "direction": "down"])["order"] as? [String] ?? []
-                moves += 1
-            }
-        }
-        for rail in rails.sorted(by: { $0.position < $1.position }) {
-            var moves = 0
-            while let source = order.firstIndex(where: { normalized($0) == normalized(rail.name) }), source > rail.position - 1 {
-                guard moves < order.count else { throw AppFailure("Selected-carousel reorder did not converge.") }
-                order = try await call("moveRail", ["name": rail.name, "position": rail.position - 1])["order"] as? [String] ?? []
-                moves += 1
-            }
-        }
-        guard order.map(normalized) == expected.map(normalized) else { throw AppFailure("Selected-carousel order did not verify. Nothing was published.") }
-        return expected
+        let order = try await call("order")["order"] as? [String] ?? []
+        return try await applyOrder(order, expected: selectedCarouselOrder(order, rails: rails), names: rails.map(\.name))
     }
     @objc func stopUpdate() {
         cancelled = true
@@ -715,14 +704,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     @objc func publishOrder() {
         guard !busy, let target = stagedOrder else { return }
         let alert = NSAlert(); alert.messageText = "Publish storefront order?"
-        alert.informativeText = "Apply this carousel order to the current Amazon Slate storefront:\n\n" + target.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") + "\n\nExtra existing rails remain below these."
+        alert.informativeText = "Apply this carousel order to the current Amazon Slate storefront:\n\n" + target.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") + "\n\nAll existing rails are included above."
         alert.addButton(withTitle: "Publish Order"); alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        busy = true; cancelled = false; updateControls()
+        busy = true; cancelled = false; stagedOrder = nil; updateControls()
         Task {
             do {
                 let current = try await call("order")["order"] as? [String] ?? []
-                guard Array(current.prefix(target.count)).map(normalized) == target.map(normalized) else { throw AppFailure("The order changed since verification. Run the update again before publishing.") }
+                guard current.map(normalized) == target.map(normalized) else { throw AppFailure("The order changed since verification. Run the update again before publishing.") }
                 stagedOrder = nil
                 statusLabel.stringValue = "Publishing • waiting for Slate confirmation…"
                 _ = try await call("publishStorefront")

@@ -143,16 +143,17 @@ async function action(event, command, input) {
   if (command === 'stop') { if (engine.busy) await engine.stop(); return state(); }
   if (engine.busy) throw Error('Wait for the current operation or click Stop.');
   switch (command) {
+    case 'invalidate': engine.staged = null; break;
     case 'scope':
       if (!input || !['all', 'positions', 'one'].includes(input.mode) || typeof input.positions !== 'string' || input.positions.length > 500 || typeof input.name !== 'string' || input.name.length > 500 || typeof input.moveSelected !== 'boolean') throw Error('Choose a valid update scope.');
       scope = { mode: input.mode, positions: input.positions, name: input.name }; moveSelected = input.moveSelected;
-      engine.reset(); break;
+      engine.staged = null; engine.emit(); break;
     case 'workbook': await loadWorkbook(); break;
     case 'sheet':
       if (!Number.isInteger(input) || !sheets[input]) throw Error('Select a valid worksheet.');
       selected = input; scope = { mode: 'all', positions: '', name: '' }; moveSelected = true; engine.reset(); engine.status = `${sheets[selected].rails.length} rails - Top 10 stays first`; break;
-    case 'open': await guest.webContents.loadURL(storefront); break;
-    case 'back': if (guest.webContents.navigationHistory.canGoBack()) guest.webContents.navigationHistory.goBack(); break;
+    case 'open': engine.staged = null; await guest.webContents.loadURL(storefront); break;
+    case 'back': engine.staged = null; if (guest.webContents.navigationHistory.canGoBack()) guest.webContents.navigationHistory.goBack(); break;
     case 'reload': engine.staged = null; guest.webContents.reload(); break;
     case 'storefront':
       if (!validStorefront(input)) throw Error('Use an HTTPS slate.amazon.com storefront/overview URL without query parameters.');
@@ -175,7 +176,7 @@ async function action(event, command, input) {
     case 'publish': {
       if (!engine.staged) throw Error('No verified draft to publish.');
       const details = engine.staged.map((name, i) => `${i + 1}. ${name}`).join('\n');
-      if (await confirm('Publish storefront order?', `${storefront}\n\n${details}\n\nExtra existing rails remain below these.`, 'Publish Order')) await engine.publish();
+      if (await confirm('Publish storefront order?', `${storefront}\n\n${details}\n\nAll existing rails are included above.`, 'Publish Order')) await engine.publish();
       break;
     }
     case 'export': {

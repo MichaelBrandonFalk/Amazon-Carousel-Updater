@@ -1,4 +1,19 @@
-# V1.12.0
+# V1.13.0
+
+- Verify the complete storefront order and inventory after each arrow move and again before publication, including extra carousels.
+- Replace selected-carousel bottom-of-list detours with a minimum-adjacent-swap planner that moves only selected rails. A measured nearby-move regression drops from 161 arrows to one, with identical final order.
+- Apply known workbook aliases to new catalog searches as well as existing pinned-title matching. Preserve the original requested title in reports.
+- Normalize Unicode consistently across the workbook reader, browser, and Mac app; distinguish accented and non-Latin titles.
+- Ignore the known territory-availability warning whether it appears before or after the Remove control.
+- Invalidate stale Publish drafts when editing ranges, choosing another carousel/mode, or navigating manually. Synchronize typed ranges before Run and retain the previous report when changing scope.
+- Protect Top 10 by rejecting content scheduling at position 1 before opening the editor, with an independent browser-side guard.
+- Report unexpected storefront changes after titles-only saves accurately; do not claim order preservation after a failed check.
+- Reject invalid/out-of-range workbook cell references before arithmetic overflow, bound native workbook XML reads, and prevent unzip stderr pipe deadlocks.
+- Preserve Sweet Suite metadata, manifest verification, existing installer identities, local-only sign-in/report data, and all existing release smoke-test gates.
+
+Validation: 54 unit tests, including 2,400 reorder-planner cases, plus native Mac and Electron synthetic browser regressions. Release requires installed-package tests on Windows and the Ubuntu 22.04/24.04 bases used by Mint 21/22. No live Slate saves or publication are part of this audit.
+
+## V1.12.0
 
 - Integrate with Sweet Suite Desktop using exact app ID amazon-carousel-updater and a public root sweet-suite-release.json manifest.
 - Use canonical VERSION 1.12.0 across Mac bundle versions, Windows executable/uninstall metadata, DEB metadata, and local app-version.json sidecars. Retain existing bundle ID, NSIS GUID, DEB name, and executable names.

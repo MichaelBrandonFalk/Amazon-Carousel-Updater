@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const norm = text => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const norm = text => String(text || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const text = el => (el?.innerText || el?.textContent || '').trim();
   const visible = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -42,7 +42,7 @@
     // CSS spacing is not a text separator: real Slate can render "8Title".
     // Remove exactly the row ordinal, preserving titles that begin with digits.
     return value.slice(ordinal.length).trim()
-      .replace(/\s*Note:\s*This title is currently out of window for this territory\.\s*$/i, '')
+      .replace(/\s*Note:\s*This title is currently out of window for this territory\.\s*/gi, ' ')
       .replace(/\s*Remove\s*$/, '').trim();
   };
   const pins = () => rows().map(rowTitle);
@@ -128,10 +128,15 @@
     } catch { check(); }
     throw Error('Editor did not finish loading for ' + name + '; visible editor: ' + (latest?.editorName || '(not ready)') + '. No carousel was saved.');
   };
-  const overviewSnapshot = async ({ names = [] } = {}) => {
-    // A partially rendered Overview must not be mistaken for a missing rail.
-    try { await wait(() => railRows().length && names.every(name => order().filter(value => norm(value) === norm(name)).length === 1), 5000); }
-    catch { check(); }
+  const overviewSnapshot = async ({ names = [], minimumRows = 0 } = {}) => {
+    if (!Number.isSafeInteger(minimumRows) || minimumRows < 0) throw Error('Invalid expected carousel count.');
+    try {
+      await wait(() => {
+        const current = order(), counts = new Map();
+        for (const name of current) counts.set(norm(name), (counts.get(norm(name)) || 0) + 1);
+        return current.length > 0 && current.length >= minimumRows && names.every(name => counts.get(norm(name)) === 1);
+      }, 5000);
+    } catch { check(); }
     let last = order(), since = Date.now();
     await wait(() => { const current = order(); if (!same(current, last)) { last = current; since = Date.now(); } return current.length > 0 && Date.now() - since >= 700; }, 10000);
     return { order: last };
@@ -259,7 +264,7 @@
     const radios = Array.from(modal.querySelectorAll('input[type="radio"]'));
     if (radios.length !== 4 || !radios[0].checked || !radios[2].checked) throw Error('Scheduling dates are not both open-ended. Check the dialog manually.');
     const fields = Array.from(modal.querySelectorAll('input[type="number"]')).filter(el => !el.disabled);
-    if (fields.length !== 1 || !Number.isInteger(position) || position < 1) throw Error('Cannot identify one valid Position field.');
+    if (fields.length !== 1 || !Number.isInteger(position) || position < 2 || position > 1000) throw Error('Cannot identify one valid Position field.');
     setValue(fields[0], String(position));
     if (Number(fields[0].value) !== position) throw Error('Position did not verify.');
     click(button(modal, 'Schedule'));
@@ -282,13 +287,15 @@
       return {};
     },
     moveRail: async ({ name, position, direction = 'up' }) => {
-      const source = order().findIndex(value => norm(value) === norm(name));
+      const before = order(), source = before.findIndex(value => norm(value) === norm(name));
+      if (!['up','down'].includes(direction) || !Number.isInteger(position) || position < 1 || position >= before.length) throw Error('Invalid carousel move.');
       const step = direction === 'down' ? 1 : -1;
-      if (order().filter(value => norm(value) === norm(name)).length !== 1 || source < 1 || position < 1 || (step < 0 ? source <= position : source >= position)) throw Error('Unexpected carousel source position.');
+      if (before.filter(value => norm(value) === norm(name)).length !== 1 || source < 1 || (step < 0 ? source <= position : source >= position)) throw Error('Unexpected carousel source position.');
+      const expected = before.slice(); [expected[source],expected[source+step]]=[expected[source+step],expected[source]];
       const caret = railRows()[source].querySelectorAll('button.storefront-carousel-action-caret-button');
       if (caret.length !== 2) throw Error('Expected two carousel arrow controls.');
       click(caret[step < 0 ? 1 : 0]);
-      await wait(() => norm(order()[source + step]) === norm(name));
+      await wait(() => same(order().map(norm), expected.map(norm)));
       return { order: order() };
     },
     search, choose, prepareTitleMove, titleDragState, titleKeyTarget, waitTitleStep, verifyTitleMove,

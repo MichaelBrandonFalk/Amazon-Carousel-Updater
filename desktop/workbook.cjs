@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const { unzipSync, strFromU8 } = require('fflate');
 const { XMLParser, XMLValidator } = require('fast-xml-parser');
-const normalize = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const normalize = value => String(value).normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const array = value => value == null ? [] : Array.isArray(value) ? value : [value];
 const clean = value => String(value ?? '').replace(/\u00a0/g, ' ').trim();
 const stringText = value => typeof value !== 'object' ? String(value ?? '') : value?.t != null ? stringText(value.t) : value?.r != null ? array(value.r).map(stringText).join('') : String(value?.['#text'] ?? '');
@@ -36,7 +36,11 @@ function parseWorkbook(bytes) {
     const rows = array(read(target.startsWith('/') ? target.slice(1) : 'xl/' + target).worksheet?.sheetData?.row).map(row => {
       const values = {};
       for (const cell of array(row.c)) {
-        const col = String(cell['@_r'] || '').replace(/\d/g, '');
+        const ref = String(cell['@_r'] || '').match(/^([A-Za-z]{1,3})([1-9][0-9]{0,6})$/);
+        if (!ref || Number(ref[2]) > 1048576) throw Error('Invalid workbook cell reference.');
+        const col = ref[1].toUpperCase();
+        const index = [...col].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
+        if(index>16384) throw Error('Invalid workbook cell reference.');
         const raw = cell['@_t'] === 's' ? shared[Number(cell.v)] : cell['@_t'] === 'inlineStr' ? stringText(cell.is) : cell.v;
         values[col] = clean(raw);
       }

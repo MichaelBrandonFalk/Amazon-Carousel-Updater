@@ -45,3 +45,11 @@ directory = Path(sys.argv[1])
 directory.mkdir(parents=True, exist_ok=True)
 make_workbook(directory / "valid.xlsx")
 make_workbook(directory / "duplicate.xlsx", duplicate=True)
+
+from zipfile import ZIP_STORED
+with ZipFile(directory / "valid.xlsx") as source, ZipFile(directory / "invalid_reference.xlsx", "w", ZIP_DEFLATED) as target:
+    for entry in source.infolist():
+        content = source.read(entry.filename)
+        if entry.filename == "xl/worksheets/sheet1.xml":
+            content = content.replace(b'r="A1"', b'r="' + b"A" * 1000 + b'1"')
+        target.writestr(entry.filename, content)

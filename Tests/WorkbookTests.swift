@@ -11,6 +11,28 @@ struct WorkbookTests {
         precondition(rails[0].name == "Romance", "Shared string names must resolve")
         precondition(rails[1].titles == ["Alpha & Beta", "Second Title"], "Inline XML, whitespace, declared title limit")
         precondition(rails[2].dynamic && rails[2].skipContent, "Dynamic rails must skip content edits")
+        precondition(normalized("Café") == normalized("Cafe\u{0301}"))
+        precondition(normalized("La Niña") != normalized("La Nia"))
+        precondition(canonicalTitle("WHC") == "When Hope Calls")
+        let lastColumn = try workbookColumn("XFD1048576")
+        precondition(lastColumn == 16384)
+        for reference in ["XFE1", "A1048577", "A0", String(repeating: "A", count: 1000) + "1"] {
+            do { _ = try workbookColumn(reference); fatalError("Invalid cell accepted") } catch {}
+        }
+        do { _ = try WorkbookReader(url: folder.appendingPathComponent("invalid_reference.xlsx")).sheets(); fatalError("Malformed reference accepted") } catch { precondition(error.localizedDescription.contains("cell reference")) }
+        let moveBefore = ["Top 10 in the U.S.", "Other", "A"] + (0..<80).map { "Tail " + String($0) }
+        let moveExpected = try selectedCarouselOrder(moveBefore, rails: [Rail(position: 2, name: "A", titles: [], dynamic: false)])
+        let directMoves = try carouselMoves(moveBefore, expected: moveExpected, allowedNames: ["A"])
+        precondition(directMoves.count == 1, "Nearby promotion must not take a bottom-of-list detour")
+        let duplicateBefore = ["Top 10 in the U.S.", "A", "Other", "Other", "B"]
+        let duplicateExpected = try selectedCarouselOrder(duplicateBefore, rails: [Rail(position: 4, name: "A", titles: [], dynamic: false), Rail(position: 2, name: "B", titles: [], dynamic: false)])
+        var duplicateCurrent = duplicateBefore
+        for move in try carouselMoves(duplicateBefore, expected: duplicateExpected, allowedNames: ["A","B"]) {
+            let source = duplicateCurrent.firstIndex(of: move.name)!
+            precondition(abs(source - move.position) == 1 && move.position > 0)
+            duplicateCurrent.swapAt(source, move.position)
+        }
+        precondition(duplicateCurrent == duplicateExpected)
         let scopeRails = (2...13).map { Rail(position: $0, name: "Rail \($0)", titles: [], dynamic: false) }
         let ranged = try railsForPositions("5-10", rails: scopeRails)
         let listed = try railsForPositions("5,7-8,7", rails: scopeRails)

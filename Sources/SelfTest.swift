@@ -4,6 +4,14 @@ import WebKit
 extension AppController {
     func runBrowserSelfTest() async {
         do {
+            stagedOrder = [reservedRail]; updateControls()
+            scopePositions.stringValue = "2"
+            controlTextDidChange(Notification(name: Notification.Name("NSControlTextDidChangeNotification"), object: scopePositions))
+            guard stagedOrder == nil, !publishButton.isEnabled else { throw AppFailure("Editing positions left an old publish draft active") }
+            stagedOrder = [reservedRail]
+            guard let action = scopeCarousel.action else { throw AppFailure("Carousel selection change is not wired") }
+            _ = scopeCarousel.sendAction(action, to: scopeCarousel.target)
+            guard stagedOrder == nil else { throw AppFailure("Changing selected carousel left an old publish draft active") }
             guard let fixture = Bundle.main.url(forResource: "slate_fixture", withExtension: "html") else { throw AppFailure("Missing synthetic fixture") }
             webView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
             _ = try await waitForState("overview")
@@ -20,6 +28,12 @@ extension AppController {
                 }
             }
             window.setContentSize(normalSize); scopePopup.selectItem(at: 0); scopeChanged()
+            _ = try await webView.evaluateJavaScript("window.fixtureAvailabilityNote=true;window.fixtureAvailabilityBeforeRemove=true;window.fixtureDropCount=1;renderEditor('Romance')")
+            let notePins = try await call("pins")["pins"] as? [String] ?? []
+            guard notePins.contains("Existing B"), !notePins.contains(where: { $0.contains("Note:") }) else { throw AppFailure("Availability warning before Remove became part of the title") }
+            let unicode = try await call("search", ["title": "La Niña"])
+            guard (unicode["matches"] as? [[String: Any]])?.count == 1, (unicode["matches"] as? [[String: Any]])?.first?["title"] as? String == "La Niña" else { throw AppFailure("Unicode catalog names were conflated") }
+            _ = try await webView.evaluateJavaScript("window.fixtureAvailabilityNote=false;window.fixtureAvailabilityBeforeRemove=false;window.fixtureDropCount=0;renderOverview()")
             let originalScopeOrder = try await call("order")["order"] as? [String] ?? []
             _ = try await stageSelectedOrder([Rail(position: originalScopeOrder.count, name: "Romance", titles: [], dynamic: false)])
             _ = try await stageSelectedOrder([Rail(position: 2, name: "Romance", titles: [], dynamic: false)])
@@ -77,9 +91,9 @@ extension AppController {
             catch { focusProtected = error.localizedDescription.contains("Focus left") }
             guard focusProtected, (try await webView.evaluateJavaScript("window.fixtureRemoveAttempts || 0")) as? Int == 0 else { throw AppFailure("Lost keyboard focus was not safely rejected") }
             _ = try await webView.evaluateJavaScript("window.fixtureStealFocus=false;renderOverview()")
-            let romance = Rail(position: 1, name: "Romance", titles: ["Target One", "Target Two", "Target Three", "Target Four", "Target Five", "Target Six"], dynamic: false)
-            let collection = Rail(position: 2, name: "Faith Favorites", titles: ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"], dynamic: false)
-            let unresolvedRail = Rail(position: 3, name: "Unresolved rail", titles: ["Three", "Missing Catalog Title", "One"], dynamic: false)
+            let romance = Rail(position: 2, name: "Romance", titles: ["Target One", "Target Two", "Target Three", "Target Four", "Target Five", "Target Six"], dynamic: false)
+            let collection = Rail(position: 3, name: "Faith Favorites", titles: ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"], dynamic: false)
+            let unresolvedRail = Rail(position: 4, name: "Unresolved rail", titles: ["Three", "Missing Catalog Title", "One"], dynamic: false)
             let broken = Rail(position: 2, name: "Romance", titles: ["Target Three", "Target Two"], dynamic: false)
             let absent = Rail(position: 4, name: "Absent carousel", titles: ["Any title"], dynamic: false)
             sheets = [RailSheet(name: "Recovery test", rails: [broken, absent, collection])]
@@ -101,16 +115,17 @@ extension AppController {
             try await updateContent(collection)
             guard completedRails == 3, unresolved.count == 1 else { throw AppFailure("Expected three verified saves including one partial update") }
             guard (try await webView.evaluateJavaScript("window.fixtureTrustedKeys > 0")) as? Bool == true else { throw AppFailure("Title moves did not use native browser keyboard input") }
-            let target = [reservedRail, "Romance", "Faith Favorites", "Unresolved rail"]
-            try await stageOrder(target)
+            let target = try await stageOrder([reservedRail, "Romance", "Faith Favorites", "Unresolved rail"])
             _ = try await webView.evaluateJavaScript("window.fixturePublishDelay=9000")
             _ = try await call("publishStorefront")
             webView.reload()
             try await pause(500)
             let saved = try await waitForState("overview")
-            guard Array((saved["order"] as? [String] ?? []).prefix(target.count)) == target else { throw AppFailure("Published order did not persist in fixture") }
+            guard (saved["order"] as? [String] ?? []) == target else { throw AppFailure("Published order did not persist in fixture") }
             let checkData = try await webView.evaluateJavaScript("JSON.stringify({saved:data.saved,inclusions:document.querySelectorAll('.title-inclusions').length,published:data.published})") as? String ?? ""
-            guard checkData.contains("\"published\":1"), checkData.contains("\"position\":1"), checkData.contains("\"position\":2") else { throw AppFailure("Scheduling positions or publish count did not verify") }
+            let checkedPayload = try JSONSerialization.jsonObject(with: Data(checkData.utf8)) as? [String: Any] ?? [:]
+            let scheduled = checkedPayload["saved"] as? [[String: Any]] ?? []
+            guard checkedPayload["published"] as? Int == 1, Set(scheduled.compactMap { $0["position"] as? Int }) == Set([2,3,4]) else { throw AppFailure("Scheduling positions or publish count did not verify") }
             guard preservesExtras(before: ["A", "B", "B"], after: ["C", "A", "B", "B"], targets: ["C"]), !preservesExtras(before: ["A", "B", "B"], after: ["C", "A", "B"], targets: ["C"]) else { throw AppFailure("Duplicate-title preservation check failed") }
             let html = try htmlReport()
             guard html.contains("Titles not added"), html.contains("Missing Catalog Title"), html.contains("Season 1 selections") else { throw AppFailure("Readable HTML report did not include skipped-title detail") }
@@ -120,6 +135,12 @@ extension AppController {
             guard completedRails == 1, stagedOrder == nil, statuses["Romance"] == "Not selected" else { throw AppFailure("Targeted update processed an unselected carousel or staged a full reorder") }
             guard (try await webView.evaluateJavaScript("JSON.stringify(data.order)===localStorage.getItem('beforeTargetedOrder')")) as? Bool == true else { throw AppFailure("Targeted titles-only update changed the storefront order") }
             guard (try await webView.evaluateJavaScript("data.saved[data.saved.length-1].position")) as? Int == 3 else { throw AppFailure("Targeted title save did not retain its current position") }
+            let saveCount = try await webView.evaluateJavaScript("data.saved.length") as? Int ?? 0
+            testOnly = true; preservePositions = false
+            try await updateContent(Rail(position: 2, name: "Romance", titles: ["WHC"], dynamic: false))
+            guard (try await webView.evaluateJavaScript("window.fixtureSearches.includes('When Hope Calls')")) as? Bool == true else { throw AppFailure("Workbook alias was not used for catalog lookup") }
+            guard (try await webView.evaluateJavaScript("data.saved.length")) as? Int == saveCount else { throw AppFailure("Alias draft test saved content") }
+            testOnly = false; try await freshOverview()
             table.reloadData()
             progress.doubleValue = 100; statusLabel.stringValue = "Self-test passed • saves, preservation, search, ordering"
             log("SELF-TEST PASS: query + collection editors, exact search/add, keyboard reorder, original-title preservation, unresolved-title skip, Column A positions, publish and reload.")
