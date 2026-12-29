@@ -1,4 +1,13 @@
-# V1.14.0
+# V1.15.0
+
+- Clear the prior run’s log, report scope, results, and publication authorization when loading another workbook or changing worksheets. Reset native progress and title-step state too.
+- Preserve the selected scope when starting a new targeted run, while retaining the existing behavior that scope edits alone keep the previous report available.
+- Read both old and current save-log formats in the text-report converter, prefer explicit workbook/sheet headers, and handle Windows CRLF headers correctly.
+- Add native and Electron UI regressions for worksheet changes and unit regressions for report reset, targeted scope, and report conversion.
+
+Validation: 64 unit tests plus native workbook and embedded-browser tests. Existing installed-package tests, version metadata, public checksum checks, and Sweet Suite manifest gates remain required. Tests use synthetic data; no live Amazon save or publish is part of this recheck.
+
+## V1.14.0
 
 - Resolve multiple existing seasons deterministically: prefer a unique Season 1; if only later seasons are pinned, search the catalog rather than arbitrarily selecting the first season. Preserve a single existing season and never substitute an explicitly requested season.
 - Report duplicate pinned matches per title and continue updating other matched titles in the carousel.

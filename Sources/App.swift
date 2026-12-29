@@ -303,6 +303,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         } catch { showError(error) }
     }
     @objc func sheetChanged() {
+        logs = []; logView.string = ""; runScope = "All carousels"; progress.doubleValue = 0
+        contentPhase = ""; activeTitle = ""; positionIssue = false
         statuses = [:]; stagedOrder = nil; completedRails = 0; verifiedDrafts = 0; unresolved = []
         reportEntries = []; activeCarousel = ""
         scopePopup.selectItem(at: 0); scopePositions.stringValue = ""; moveSelected.state = .on

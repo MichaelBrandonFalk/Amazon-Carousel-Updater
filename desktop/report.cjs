@@ -8,7 +8,7 @@ function renderReport(data) {
 function fromTextReport(text) {
   const entries = [], statuses = {}, positions = {}, logs = text.split(/\r?\n/);
   for (const line of logs) {
-    let match = line.match(/^(.+?): saved and verified .*Column A position (\d+)/);
+    let match = line.match(/^(.+?): saved and verified .*Column A(?: position)? (\d+)/);
     if (match) { positions[match[1]] = Number(match[2]); statuses[match[1]] = 'Saved'; }
     match = line.match(/^(.+?): matched titles already correct/);
     if (match) statuses[match[1]] = 'Already correct';
@@ -16,6 +16,6 @@ function fromTextReport(text) {
     if (match) entries.push({ kind: 'not_added', carousel: match[1], title: match[2], reason: match[3] });
   }
   for (const entry of entries) { entry.position = positions[entry.carousel] || ''; if (statuses[entry.carousel] === 'Saved') statuses[entry.carousel] = 'Saved (partial)'; }
-  return { version: (text.match(/Updater V([\d.]+)/) || [,''])[1], workbook: (text.match(/NEW RUN: .*? • (.+)/) || [,''])[1], sheet: '', saved: Object.values(statuses).filter(value => value.startsWith('Saved')).length, status: /Published successfully|published once and verified/i.test(text) ? 'Published and verified' : 'Imported run report', entries, statuses, rails: Object.keys(statuses).map(name => ({ name, position: positions[name] || '' })), logs };
+  return { version: (text.match(/Updater V([\d.]+)/) || [,''])[1], workbook: (text.match(/^Workbook: ([^\r\n]+)/m) || text.match(/NEW RUN: .*? • (.+)/) || [,''])[1], sheet: (text.match(/^Sheet: ([^\r\n]+)/m) || [,''])[1], saved: Object.values(statuses).filter(value => value.startsWith('Saved')).length, status: /Published successfully|published once and verified/i.test(text) ? 'Published and verified' : 'Imported run report', entries, statuses, rails: Object.keys(statuses).map(name => ({ name, position: positions[name] || '' })), logs };
 }
 module.exports = { renderReport, fromTextReport };

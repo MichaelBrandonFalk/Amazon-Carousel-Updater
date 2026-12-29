@@ -31,7 +31,7 @@ class Engine {
   }
   emit() { this.changed(); }
   log(message) { this.logs.push(message); this.emit(); }
-  reset() { this.phase = ''; this.activeTitle = ''; this.positionIssue = false; this.entries = []; this.activeCarousel = ''; this.statuses = {}; this.completed = 0; this.unresolved = []; this.staged = null; this.progress = 0; this.emit(); }
+  reset() { this.logs = []; this.runScope = 'All carousels'; this.phase = ''; this.activeTitle = ''; this.positionIssue = false; this.entries = []; this.activeCarousel = ''; this.statuses = {}; this.completed = 0; this.unresolved = []; this.staged = null; this.progress = 0; this.emit(); }
   check() { if (this.cancelled) throw Error('Stopped. Saves already submitted to Amazon remain applied.'); }
   async pause(ms) { this.check(); await new Promise(resolve => setTimeout(resolve, ms)); this.check(); }
   async call(command, input = {}) { this.check(); return this.adapter.call(command, input); }
@@ -205,8 +205,8 @@ class Engine {
     const selected = selectRails(sheet.rails, options.scope);
     const targeted = options.scope && options.scope.mode !== 'all';
     this.preservePositions = !!targeted && full && options.moveSelected === false;
-    this.runScope = targeted ? (options.scope.mode === 'one' ? `Carousel: ${selected[0].name}` : `Column A: ${options.scope.positions}`) : 'All carousels';
-    this.busy = true; this.cancelled = false; this.logs = []; this.reset();
+    const runScope = targeted ? (options.scope.mode === 'one' ? `Carousel: ${selected[0].name}` : `Column A: ${options.scope.positions}`) : 'All carousels';
+    this.busy = true; this.cancelled = false; this.reset(); this.runScope = runScope;
     for (const rail of sheet.rails) if (!selected.includes(rail)) this.statuses[rail.name] = 'Not selected';
     try {
       await this.call('resume');

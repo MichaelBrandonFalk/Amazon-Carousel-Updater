@@ -4,6 +4,10 @@ import WebKit
 extension AppController {
     func runBrowserSelfTest() async {
         do {
+            logs = ["Previous workbook title"]; logView.string = logs[0]; runScope = "Column A: 5-10"; progress.doubleValue = 100
+            reportEntries = [["kind": "issue", "carousel": "Previous"]]; stagedOrder = [reservedRail]
+            sheetChanged()
+            guard logs.isEmpty, logView.string.isEmpty, runScope == "All carousels", progress.doubleValue == 0, reportEntries.isEmpty, stagedOrder == nil else { throw AppFailure("Worksheet change retained a previous run report") }
             stagedOrder = [reservedRail]; updateControls()
             scopePositions.stringValue = "2"
             controlTextDidChange(Notification(name: Notification.Name("NSControlTextDidChangeNotification"), object: scopePositions))

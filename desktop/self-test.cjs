@@ -18,6 +18,12 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
     { position: 4, name: 'Faith Favorites', titles: ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta'], dynamic: false }
   ] };
   setWorkbook(sheet);
+  engine.logs = ['Previous workbook title']; engine.runScope = 'Column A: 5-10'; engine.progress = 100;
+  engine.entries = [{kind:'issue',carousel:'Previous'}]; engine.staged = ['Previous draft'];
+  await win.webContents.executeJavaScript('act("sheet",0)');
+  assert.deepEqual(engine.logs,[]); assert.equal(engine.runScope,'All carousels'); assert.equal(engine.progress,0);
+  assert.deepEqual(engine.entries,[]); assert.equal(engine.staged,null);
+
   assert.equal(await win.webContents.executeJavaScript('document.querySelector("#move-selected").checked'), true, 'Selected positions must default on');
   await win.webContents.executeJavaScript('act("scope",{mode:"positions",positions:"2-3",name:"",moveSelected:false})');
   assert.equal(await win.webContents.executeJavaScript('document.querySelector("#scope-positions").value'), '2-3');

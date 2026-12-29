@@ -15,3 +15,13 @@ test('legacy run conversion highlights individual skipped titles and partial sav
   assert.equal(data.entries.length, 1); assert.equal(data.entries[0].title, 'Missing'); assert.equal(data.entries[0].position, 3);
   assert.equal(data.statuses.Synthetic, 'Saved (partial)'); assert.equal(data.saved, 1); assert.equal(data.workbook, 'synthetic.xlsx'); assert.equal(data.status, 'Published and verified');
 });
+
+test('text report conversion understands the current Column A log and explicit workbook header',()=>{
+ const data=fromTextReport('Amazon Carousel Updater V1.14.0\nWorkbook: synthetic.xlsx\nSheet: Week\nSynthetic: skipped title Missing (no unique catalog match); continuing with other titles in this carousel.\nSynthetic: saved and verified 5/6 matched titles (storefront position 3, Column A 8); all existing titles preserved.');
+ assert.equal(data.workbook,'synthetic.xlsx');assert.equal(data.sheet,'Week');assert.equal(data.saved,1);assert.equal(data.entries[0].position,8);assert.equal(data.statuses.Synthetic,'Saved (partial)');
+});
+
+test('Windows CRLF report headers do not retain carriage returns',()=>{
+ const data=fromTextReport('Workbook: synthetic.xlsx\r\nSheet: Week\r\n');
+ assert.equal(data.workbook,'synthetic.xlsx');assert.equal(data.sheet,'Week');
+});

@@ -281,3 +281,15 @@ test('ambiguous later seasons still allow a new unique Season 1 catalog match',a
  await run.engine.updateContent({name:'Synthetic',position:4,titles:['WHC','Found A']});
  assert.equal(run.writes.length,1);assert.equal(run.engine.unresolved.length,0);assert.equal(run.pins()[0],'When Hope Calls - Season 1');
 });
+
+test('new workbook or worksheet reset clears prior logs, scope, results, and publish authorization',()=>{
+ const engine=new Engine(fakeAdapter());
+ Object.assign(engine,{logs:['Old workbook secret title'],runScope:'Column A: 5-10',entries:[{kind:'issue',carousel:'Old'}],statuses:{Old:'Saved'},progress:100,completed:1,staged:['Old draft']});
+ engine.reset();
+ assert.deepEqual(engine.logs,[]);assert.equal(engine.runScope,'All carousels');assert.deepEqual(engine.entries,[]);assert.deepEqual(engine.statuses,{});assert.equal(engine.progress,0);assert.equal(engine.completed,0);assert.equal(engine.staged,null);
+});
+test('starting a targeted run retains its own scope after clearing the previous report',async()=>{
+ const engine=new Engine(fakeAdapter());engine.logs=['Previous workbook'];
+ await engine.run(sheet,false,{scope:{mode:'one',name:'Romance'}});
+ assert.equal(engine.runScope,'Carousel: Romance');assert.equal(engine.logs.includes('Previous workbook'),false);
+});
