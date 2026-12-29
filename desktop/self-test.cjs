@@ -34,6 +34,8 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   const unicode=await engine.call('search',{title:'La Niña'});
   assert.deepEqual(unicode.matches.map(m=>m.title),['La Niña'],'Distinct Unicode catalog titles must stay distinct');
   await guest.webContents.executeJavaScript("window.fixtureAvailabilityNote=false;window.fixtureAvailabilityBeforeRemove=false;window.fixtureDropCount=0;renderOverview()");
+  const snapshotRows = (await engine.call('order')).order.length;
+  await assert.rejects(engine.call('overviewSnapshot', { minimumRows: snapshotRows + 1 }), /Incomplete storefront list/);
   const originalScopeOrder = (await engine.call('order')).order;
   await engine.stageSelected([{ name: 'Romance', position: originalScopeOrder.length }]);
   await engine.stageSelected([{ name: 'Romance', position: 2 }]);

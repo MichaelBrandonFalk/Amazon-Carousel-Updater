@@ -82,8 +82,8 @@ test('retry from an editor returns to Overview instead of waiting on the wrong p
   assert.equal(inEditor, false); assert.ok(engine.staged);
 });
 
-function contentEngine({ chooseFailure = false, unsafeAddition = false, seasonFallback = false } = {}) {
-  const original = ['Keep', 'Found B', 'Keep', 'Found A', 'Tail']; let pins = original.slice();
+function contentEngine({ chooseFailure = false, unsafeAddition = false, seasonFallback = false, initialPins = null } = {}) {
+  const original = initialPins || ['Keep', 'Found B', 'Keep', 'Found A', 'Tail']; let pins = original.slice();
   const writes = [], positions = [];
   const adapter = { async call(command, input) {
     if (command === 'pins') return { pins: pins.slice() };
@@ -254,4 +254,30 @@ test('titles-only scheduling uses a settled complete overview rather than a part
  run.engine.adapter.call=async(cmd,input)=>cmd==='order'?{order:[reservedRail]}:original(cmd,input);
  await run.engine.updateContent({name:'Synthetic',position:8,titles:['Found A']});
  assert.deepEqual(run.positions,[3]);assert.equal(run.writes.length,1);
+});
+
+test('multiple pinned seasons select unique Season 1, never whichever season appears first', () => {
+  assert.equal(resolveExisting('WHC', ['When Hope Calls - Season 3', 'When Hope Calls - Season 1']), 'When Hope Calls - Season 1');
+  assert.equal(resolveExisting('WHC', ['When Hope Calls - Season 3', 'When Hope Calls - Season 2']), undefined);
+  assert.throws(() => resolveExisting('WHC', ['When Hope Calls', 'When Hope Calls']), /ambiguous/i);
+  assert.equal(resolveExisting('WHC Season 4', ['When Hope Calls - Season 1']), undefined);
+});
+test('ambiguous pinned series skips that request but still saves other titles', async () => {
+  const run=contentEngine({initialPins:['Keep','Found B','When Hope Calls','Found A','When Hope Calls']});
+  await run.engine.updateContent({name:'Synthetic',position:4,titles:['WHC','Found A']});
+  assert.equal(run.writes.length,1); assert.equal(run.engine.unresolved.length,1);
+  assert.match(run.engine.unresolved[0],/ambiguous/i);
+});
+test('title promotion omits already correct slots without omitting the final validation',async()=>{
+ const run=contentEngine({initialPins:['Start','Found B','Keep','Found A','Tail']}),original=run.engine.adapter.call,moves=[];let checks=0;
+ run.engine.adapter.call=async(cmd,input)=>{if(cmd==='moveTitle')moves.push(input);if(cmd==='titleCheck')checks++;return original(cmd,input);};
+ await run.engine.updateContent({name:'Synthetic',position:4,titles:['Start','Found A','Found B']});
+ assert.deepEqual(moves,[{title:'Found A',position:1}]);assert.equal(checks,2);assert.equal(run.writes.length,1);
+});
+
+test('ambiguous later seasons still allow a new unique Season 1 catalog match',async()=>{
+ const run=contentEngine({initialPins:['Keep','Found B','When Hope Calls - Season 2','Found A','When Hope Calls - Season 3']}),original=run.engine.adapter.call;
+ run.engine.adapter.call=async(cmd,input)=>cmd==='search'&&input.title==='When Hope Calls'?{matchType:'season1',matches:[{title:'When Hope Calls - Season 1'}]}:original(cmd,input);
+ await run.engine.updateContent({name:'Synthetic',position:4,titles:['WHC','Found A']});
+ assert.equal(run.writes.length,1);assert.equal(run.engine.unresolved.length,0);assert.equal(run.pins()[0],'When Hope Calls - Season 1');
 });

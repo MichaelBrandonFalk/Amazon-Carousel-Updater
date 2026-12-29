@@ -53,3 +53,15 @@ with ZipFile(directory / "valid.xlsx") as source, ZipFile(directory / "invalid_r
         if entry.filename == "xl/worksheets/sheet1.xml":
             content = content.replace(b'r="A1"', b'r="' + b"A" * 1000 + b'1"')
         target.writestr(entry.filename, content)
+
+for filename, old, new in [
+    ("invalid_shared_string.xlsx", b'<c r="B3" t="s"><v>2</v></c>', b'<c r="B3" t="s"><v>999</v></c>'),
+    ("duplicate_headers.xlsx", b'#6 Title', b'Rail Name'),
+]:
+    with ZipFile(directory / "valid.xlsx") as source, ZipFile(directory / filename, "w", ZIP_DEFLATED) as target:
+        for entry in source.infolist():
+            content = source.read(entry.filename)
+            if entry.filename == "xl/worksheets/sheet1.xml":
+                assert old in content, (filename, old)
+                content = content.replace(old, new, 1)
+            target.writestr(entry.filename, content)

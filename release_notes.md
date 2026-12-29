@@ -1,4 +1,14 @@
-# V1.13.0
+# V1.14.0
+
+- Resolve multiple existing seasons deterministically: prefer a unique Season 1; if only later seasons are pinned, search the catalog rather than arbitrarily selecting the first season. Preserve a single existing season and never substitute an explicitly requested season.
+- Report duplicate pinned matches per title and continue updating other matched titles in the carousel.
+- Reject invalid shared-string references and ambiguous required spreadsheet headers consistently on Mac, Windows, and Linux.
+- Enforce the minimum row count requested by storefront snapshot verification instead of accepting an incomplete stable page after timeout.
+- Skip title-move calls for slots already correct while retaining complete inventory/order validation before saving and after reopening.
+
+Validation: 60 unit tests, native workbook tests, and synthetic embedded-browser regressions. The checked release pipeline also tests installed Windows and Linux packages on both Mint bases and verifies final package metadata and public checksums. No live Slate saves are part of this audit.
+
+## V1.13.0
 
 - Verify the complete storefront order and inventory after each arrow move and again before publication, including extra carousels.
 - Replace selected-carousel bottom-of-list detours with a minimum-adjacent-swap planner that moves only selected rails. A measured nearby-move regression drops from 161 arrows to one, with identical final order.

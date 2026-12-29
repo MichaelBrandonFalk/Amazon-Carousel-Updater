@@ -56,3 +56,18 @@ test('normalize canonical Unicode consistently without conflating distinct non-A
  assert.notEqual(normalize('La Niña'),normalize('La Nia'));
  assert.notEqual(normalize('東京'),normalize('京都'));
 });
+
+test('invalid shared-string references cannot become arbitrary worksheet values',()=>{
+ const {unzipSync,strFromU8}=require('fflate');
+ for(const value of ['', '-1', '1.5', '999', 'NaN']){
+  const files=unzipSync(workbook());
+  files['xl/worksheets/sheet1.xml']=strToU8(strFromU8(files['xl/worksheets/sheet1.xml']).replace('<c r="C2" t="s"><v>1</v></c>','<c r="C2" t="s"><v>'+value+'</v></c>'));
+  assert.throws(()=>parseWorkbook(zipSync(files)),/shared.string/i);
+ }
+});
+test('duplicate required headers are rejected instead of choosing one silently',()=>{
+ const {unzipSync,strFromU8}=require('fflate');
+ const files=unzipSync(workbook());
+ files['xl/worksheets/sheet1.xml']=strToU8(strFromU8(files['xl/worksheets/sheet1.xml']).replace('#7 Title','Rail Name'));
+ assert.throws(()=>parseWorkbook(zipSync(files)),/ambiguous.*header/i);
+});

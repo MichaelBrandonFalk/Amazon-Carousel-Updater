@@ -51,6 +51,19 @@ func canonicalTitle(_ target: String) -> String {
     let aliases = ["whc": "When Hope Calls", "iggyandmrkrik": "Iggy and Mr. Kirk", "acindereallachristmasball": "A Cinderella Christmas Ball", "watchmaker": "Ainsley McGregor Mysteries: A Case for the Watchmaker", "athousandtomorrows": "Karen Kingsburys A Thousand Tomorrows"]
     return aliases[normalized(target)] ?? target
 }
+func existingPinnedTitle(_ target: String, pins: [String]) throws -> String? {
+    let canonical = canonicalTitle(target)
+    let exact = pins.filter { normalized($0) == normalized(canonical) }
+    guard exact.count <= 1 else { throw AppFailure("Ambiguous pinned title: " + target) }
+    if let match = exact.first { return match }
+    if canonical.range(of: "season\\s*\\d+", options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+    let seasons = pins.filter { normalized($0.replacingOccurrences(of: "[\\s:,-]+season\\s*\\d+.*$", with: "", options: [.regularExpression, .caseInsensitive])) == normalized(canonical) }
+    if seasons.count == 1 { return seasons[0] }
+    let first = seasons.filter { normalized($0) == normalized(canonical) + "season1" }
+    if first.count == 1 { return first[0] }
+    guard first.count <= 1 else { throw AppFailure("Ambiguous pinned Season 1: " + target) }
+    return nil
+}
 func workbookColumn(_ reference: String) throws -> Int {
     guard reference.range(of: "^[A-Za-z]{1,3}[1-9][0-9]{0,6}$", options: .regularExpression) != nil else { throw AppFailure("Invalid workbook cell reference.") }
     let letters = reference.uppercased().utf8.prefix { $0 >= 65 && $0 <= 90 }
@@ -191,7 +204,7 @@ final class WorkbookReader {
     private func parseRows(_ data: Data, strings: [String]) throws -> [[Int: String]] {
         let parser = XMLReader()
         var rows: [[Int: String]] = [], row: [Int: String] = [:]
-        var invalidReference = false
+        var invalidReference = false, invalidSharedString = false
         var column = 0, type = "", value = "", inline = "", capture = "", formula = false
         parser.start = { name, attrs in
             if name == "row" { row = [:] }
@@ -211,7 +224,10 @@ final class WorkbookReader {
             if name == "v" || name == "t" { capture = "" }
             if name == "c" {
                 var text = type == "inlineStr" ? inline : value
-                if type == "s", let index = Int(value), strings.indices.contains(index) { text = strings[index] }
+                if type == "s" {
+                    if !value.isEmpty, value.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let index = Int(value), strings.indices.contains(index) { text = strings[index] }
+                    else { invalidSharedString = true }
+                }
                 // Cached formula values are data; formulas themselves are never executed.
                 if formula && text.isEmpty { text = "" }
                 row[column] = text.replacingOccurrences(of: "\u{00a0}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,12 +236,16 @@ final class WorkbookReader {
         }
         try parser.parse(data)
         guard !invalidReference else { throw AppFailure("Invalid workbook cell reference.") }
+        guard !invalidSharedString else { throw AppFailure("Invalid workbook shared-string reference.") }
         return rows
     }
 
     private func railRows(_ rows: [[Int: String]], sheetName: String) throws -> [Rail]? {
         guard let headerIndex = rows.firstIndex(where: { row in row.values.contains(where: { $0.lowercased() == "position" }) && row.values.contains(where: { $0.lowercased() == "rail name" }) }) else { return nil }
         let header = rows[headerIndex]
+        for label in ["position", "rail name"] {
+            guard header.values.filter({ $0.lowercased() == label }).count == 1 else { throw AppFailure("\(sheetName): ambiguous required header \(label).") }
+        }
         let positionColumn = header.first(where: { $0.value.lowercased() == "position" })!.key
         let railColumn = header.first(where: { $0.value.lowercased() == "rail name" })!.key
         let titleColumns = header.keys.sorted().filter { col in

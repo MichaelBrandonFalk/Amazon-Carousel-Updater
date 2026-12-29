@@ -14,6 +14,20 @@ struct WorkbookTests {
         precondition(normalized("Café") == normalized("Cafe\u{0301}"))
         precondition(normalized("La Niña") != normalized("La Nia"))
         precondition(canonicalTitle("WHC") == "When Hope Calls")
+        let firstSeason = try existingPinnedTitle("WHC", pins: ["When Hope Calls - Season 3", "When Hope Calls - Season 1"])
+        precondition(firstSeason == "When Hope Calls - Season 1")
+        let needCatalog = try existingPinnedTitle("WHC", pins: ["When Hope Calls - Season 2", "When Hope Calls - Season 3"])
+        precondition(needCatalog == nil, "Ambiguous later seasons must allow a Season 1 catalog search")
+        let uniqueSeason = try existingPinnedTitle("WHC", pins: ["When Hope Calls: Season 2"])
+        precondition(uniqueSeason == "When Hope Calls: Season 2")
+        for pins in [["When Hope Calls - Season 1", "When Hope Calls: Season 1"], ["When Hope Calls", "When Hope Calls"]] {
+            do { _ = try existingPinnedTitle("WHC", pins: pins); fatalError("Ambiguous pinned series accepted") }
+            catch { precondition(error.localizedDescription.lowercased().contains("ambiguous")) }
+        }
+        for filename in ["invalid_shared_string.xlsx", "duplicate_headers.xlsx"] {
+            do { _ = try WorkbookReader(url: folder.appendingPathComponent(filename)).sheets(); fatalError("Malformed workbook accepted") }
+            catch { precondition(error.localizedDescription.contains("shared-string") || error.localizedDescription.contains("ambiguous required header")) }
+        }
         let lastColumn = try workbookColumn("XFD1048576")
         precondition(lastColumn == 16384)
         for reference in ["XFE1", "A1048577", "A0", String(repeating: "A", count: 1000) + "1"] {

@@ -34,6 +34,9 @@ extension AppController {
             let unicode = try await call("search", ["title": "La Niña"])
             guard (unicode["matches"] as? [[String: Any]])?.count == 1, (unicode["matches"] as? [[String: Any]])?.first?["title"] as? String == "La Niña" else { throw AppFailure("Unicode catalog names were conflated") }
             _ = try await webView.evaluateJavaScript("window.fixtureAvailabilityNote=false;window.fixtureAvailabilityBeforeRemove=false;window.fixtureDropCount=0;renderOverview()")
+            let snapshotCount = (try await call("order")["order"] as? [String] ?? []).count
+            do { _ = try await call("overviewSnapshot", ["minimumRows": snapshotCount + 1]); throw AppFailure("Incomplete snapshot was accepted") }
+            catch { guard error.localizedDescription.contains("Incomplete storefront list") else { throw error } }
             let originalScopeOrder = try await call("order")["order"] as? [String] ?? []
             _ = try await stageSelectedOrder([Rail(position: originalScopeOrder.count, name: "Romance", titles: [], dynamic: false)])
             _ = try await stageSelectedOrder([Rail(position: 2, name: "Romance", titles: [], dynamic: false)])

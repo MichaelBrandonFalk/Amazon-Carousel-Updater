@@ -558,15 +558,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         try await freshOverview()
         contentPhase = ""
     }
-    func resolveExisting(_ target: String, pins: [String]) -> String? {
-        let canonical = canonicalTitle(target)
-        if let exact = pins.first(where: { normalized($0) == normalized(canonical) }) { return exact }
-        func base(_ value: String) -> String {
-            normalized(value.replacingOccurrences(of: "[\\s:,-]+season\\s*\\d+.*$", with: "", options: .regularExpression.union(.caseInsensitive)))
-        }
-        // A sheet series without a season preserves the first matching season already on this rail.
-        return pins.first(where: { base($0) == normalized(canonical) })
-    }
     func updateContent(_ rail: Rail) async throws {
         contentPhase = "open"; activeTitle = ""
         let orderBefore = preservePositions ? (try await call("overviewSnapshot", ["names": [reservedRail, rail.name]])["order"] as? [String] ?? []) : nil
@@ -584,7 +575,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         var working = before
         let warningStart = unresolved.count
         for title in rail.titles {
-            if let resolved = resolveExisting(title, pins: working) {
+            let existing: String?
+            do { existing = try existingPinnedTitle(title, pins: working) }
+            catch { try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
+            if let resolved = existing {
                 if targets.contains(resolved) { try await unresolvedTitle(rail, title: title, detail: "duplicates an already matched title"); continue }
                 targets.append(resolved)
                 if normalized(resolved) != normalized(title) { log("\(rail.name): \(title) → \(resolved)") }
@@ -628,7 +622,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         statuses[rail.name] = "Updating"; table.reloadData()
         _ = try await call("clearSearch")
         contentPhase = "reorder"
-        for (index, title) in targets.enumerated() { activeTitle = title; _ = try await call("moveTitle", ["title": title, "position": index]) }
+        for (index, title) in targets.enumerated() {
+            guard let source = working.firstIndex(of: title) else { throw AppFailure("Target title disappeared before reordering.") }
+            if source == index { continue }
+            activeTitle = title
+            _ = try await call("moveTitle", ["title": title, "position": index])
+            working.insert(working.remove(at: source), at: index)
+        }
         let validation = ["before": before, "targets": targets, "additions": additions]
         let checked = try await call("titleCheck", validation)
         guard checked["ok"] as? Bool == true else { throw AppFailure("\(rail.name): \(checked["detail"] as? String ?? "Title validation failed"). No carousel was saved.") }

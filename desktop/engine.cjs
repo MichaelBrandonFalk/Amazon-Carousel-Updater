@@ -5,7 +5,16 @@ const aliases = { whc: 'When Hope Calls', iggyandmrkrik: 'Iggy and Mr. Kirk', ac
 const skipContent = rail => rail.dynamic || !rail.titles.length || normalize(rail.name) === 'leavingsoon';
 function resolveExisting(target, pins) {
   const canonical = aliases[normalize(target)] || target;
-  return pins.find(pin => normalize(pin) === normalize(canonical)) || pins.find(pin => normalize(pin.replace(/[\s:,-]+season\s*\d+.*$/i, '')) === normalize(canonical));
+  const exact = pins.filter(pin => normalize(pin) === normalize(canonical));
+  if (exact.length > 1) throw Error('Ambiguous pinned title: ' + target);
+  if (exact.length === 1) return exact[0];
+  if (/season\s*\d+/i.test(canonical)) return undefined;
+  const seasons = pins.filter(pin => normalize(pin.replace(/[\s:,-]+season\s*\d+.*$/i, '')) === normalize(canonical));
+  if (seasons.length === 1) return seasons[0];
+  const first = seasons.filter(pin => normalize(pin) === normalize(canonical) + 'season1');
+  if (first.length === 1) return first[0];
+  if (first.length > 1) throw Error('Ambiguous pinned Season 1: ' + target);
+  return undefined;
 }
 function preservesExtras(before, after, targets) {
   const counts = new Map();
@@ -99,7 +108,9 @@ class Engine {
     const before = (await this.call('pins')).pins, targets = [], additions = [];
     let working = before.slice(); const warningStart = this.unresolved.length;
     for (const title of rail.titles) {
-      const existing = resolveExisting(title, working);
+      let existing;
+      try { existing = resolveExisting(title, working); }
+      catch (error) { await this.unresolvedTitle(rail, title, error.message); continue; }
       if (existing) {
         if (targets.includes(existing)) { await this.unresolvedTitle(rail, title, 'duplicates an already matched title'); continue; }
         targets.push(existing);
@@ -143,7 +154,14 @@ class Engine {
     this.statuses[rail.name] = 'Updating'; this.emit();
     await this.call('clearSearch');
     this.phase = 'reorder';
-    for (const [position, title] of targets.entries()) { this.activeTitle = title; await this.call('moveTitle', { title, position }); }
+    for (const [position, title] of targets.entries()) {
+      const source = working.indexOf(title);
+      if (source < 0) throw Error('Target title disappeared before reordering.');
+      if (source === position) continue;
+      this.activeTitle = title;
+      await this.call('moveTitle', { title, position });
+      working.splice(position, 0, working.splice(source, 1)[0]);
+    }
     const validation = { before, targets, additions };
     const checked = await this.call('titleCheck', validation);
     if (!checked.ok) throw Error(`${rail.name}: ${checked.detail}. No carousel was saved.`);

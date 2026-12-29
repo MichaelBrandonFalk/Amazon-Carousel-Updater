@@ -139,6 +139,7 @@
     } catch { check(); }
     let last = order(), since = Date.now();
     await wait(() => { const current = order(); if (!same(current, last)) { last = current; since = Date.now(); } return current.length > 0 && Date.now() - since >= 700; }, 10000);
+    if (last.length < minimumRows) throw Error('Incomplete storefront list: expected at least ' + minimumRows + ' rows, found ' + last.length + '.');
     return { order: last };
   };
   const verifySavedOrder = async ({ expected }) => {

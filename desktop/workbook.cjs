@@ -41,6 +41,7 @@ function parseWorkbook(bytes) {
         const col = ref[1].toUpperCase();
         const index = [...col].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
         if(index>16384) throw Error('Invalid workbook cell reference.');
+        if (cell['@_t'] === 's' && (!/^[0-9]+$/.test(String(cell.v ?? '')) || !Number.isSafeInteger(Number(cell.v)) || Number(cell.v) >= shared.length)) throw Error('Invalid workbook shared-string reference.');
         const raw = cell['@_t'] === 's' ? shared[Number(cell.v)] : cell['@_t'] === 'inlineStr' ? stringText(cell.is) : cell.v;
         values[col] = clean(raw);
       }
@@ -49,6 +50,7 @@ function parseWorkbook(bytes) {
     const headerIndex = rows.findIndex(row => Object.values(row).some(v => v.toLowerCase() === 'position') && Object.values(row).some(v => v.toLowerCase() === 'rail name'));
     if (headerIndex < 0) continue;
     const header = rows[headerIndex], columns = Object.keys(header).sort((a, b) => a.length - b.length || a.localeCompare(b));
+    for (const label of ['position', 'rail name']) if (columns.filter(c => header[c].toLowerCase() === label).length !== 1) throw Error(`${name}: ambiguous required header ${label}.`);
     const positionCol = columns.find(c => header[c].toLowerCase() === 'position');
     const nameCol = columns.find(c => header[c].toLowerCase() === 'rail name');
     const titleCols = columns.filter(c => /^(?:#\s*\d+\s*)?title$/i.test(header[c])).slice(0, 6);
