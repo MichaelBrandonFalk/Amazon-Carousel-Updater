@@ -49,7 +49,8 @@ async function moveTitle(input){
     try{return await titleMoveAttempt(input);}
     catch(error){
       engine.check();const observed=await adapter.call('pins');
-      if(attempt===2||!error.message.includes('Complete list did not verify')||JSON.stringify(observed.pins)!==JSON.stringify(original.pins)||JSON.stringify(observed.keys)!==JSON.stringify(original.keys))throw error;
+      const settled=String((await adapter.call('state')).dragAnnouncement||'').toLowerCase().includes('dropped');
+      if(attempt===2||!settled||!error.message.includes('Complete list did not verify')||JSON.stringify(observed.pins)!==JSON.stringify(original.pins)||JSON.stringify(observed.keys)!==JSON.stringify(original.keys))throw error;
       engine.log(`Retrying an uncommitted title move after verifying the complete list is unchanged (attempt ${attempt+2}/3).`);await engine.pause(800);
     }
   }

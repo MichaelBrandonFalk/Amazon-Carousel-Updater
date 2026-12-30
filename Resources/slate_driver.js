@@ -128,6 +128,7 @@
     hasOverviewLink: !!overviewControl(),
     dialog: !!Array.from(document.querySelectorAll('[role="dialog"],.modal')).find(visible),
     order: railRows().length ? order() : [],
+    dragAnnouncement: Array.from(document.querySelectorAll('[id^="rbd-announcement-"],[id^="rfd-announcement-"]')).map(text).join(' '),
     publishEnabled: !!button(document, 'Publish changes')
   });
   const waitEditor = async ({ name }) => {
@@ -283,7 +284,17 @@
     return {ready:true};
   };
   const verifyTitleMove = async ({ title, position }) => {
-    const {expected, expectedKeys} = window.ACUTitleMove;
+    const {expected, expectedKeys, handle} = window.ACUTitleMove;
+    // A clipped WebKit drop animation can miss transitionend. A real scroll is
+    // the library's supported way to finish the animation; never fake a drop
+    // event or alter the DOM order. The complete inventory check still gates saves.
+    await sleep(700); check();
+    if(!same(pins(),expected) || !same(pinKeys(),expectedKeys)){
+      for(let el=handle.parentElement;el;el=el.parentElement){
+        if(el.scrollHeight>el.clientHeight+1)el.scrollTop+=el.scrollTop>0?-1:1;
+      }
+      window.scrollBy(0,window.scrollY>0?-1:1);
+    }
     try { await wait(() => same(pins(), expected) && same(pinKeys(),expectedKeys), 8000); }
     catch {
       check();

@@ -436,7 +436,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 try checkCancelled()
                 let observed = try await call("pins")
                 let unchanged = (observed["pins"] as? [String]) == (original["pins"] as? [String]) && (observed["keys"] as? [String]) == (original["keys"] as? [String])
-                guard attempt < 2, unchanged, error.localizedDescription.contains("Complete list did not verify") else { throw error }
+                let message = try await call("state")["dragAnnouncement"] as? String ?? ""
+                guard attempt < 2, unchanged, message.lowercased().contains("dropped"), error.localizedDescription.contains("Complete list did not verify") else { throw error }
                 log("Retrying an uncommitted title move after verifying the complete list is unchanged (attempt \(attempt + 2)/3).")
                 try await pause(800)
             }

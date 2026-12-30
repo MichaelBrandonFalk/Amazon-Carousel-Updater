@@ -79,6 +79,11 @@ extension AppController {
             let retryPins = try await call("pins")["pins"] as? [String] ?? []
             guard retryPins[1] == "Existing A" else { throw AppFailure("Unchanged no-op drop was not safely retried") }
             _ = try await webView.evaluateJavaScript("renderEditor('Romance')")
+            _ = try await webView.evaluateJavaScript("window.fixtureWaitForScrollDrop=true")
+            _ = try await call("moveTitle", ["title": "Existing A", "position": 1])
+            let scrollPins = try await call("pins")["pins"] as? [String] ?? []
+            guard scrollPins[1] == "Existing A" else { throw AppFailure("Deferred drop did not finish on scroll") }
+            _ = try await webView.evaluateJavaScript("renderEditor('Romance')")
             let seasonResult = try await call("search", ["title": "Seasoned Show"])
             guard seasonResult["matchType"] as? String == "season1", (seasonResult["matches"] as? [[String: Any]])?.first?["title"] as? String == "Seasoned Show - Season 1" else { throw AppFailure("Unique Season 1 fallback did not resolve") }
             _ = try await call("choose", ["title": "Seasoned Show - Season 1"])

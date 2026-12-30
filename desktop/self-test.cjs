@@ -69,6 +69,10 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   await engine.call('moveTitle',{title:'Existing A',position:1});
   assert.equal((await engine.call('pins')).pins[1],'Existing A','An unchanged no-op drop is safely retried');
   await guest.webContents.executeJavaScript("renderEditor('Romance')");
+  await guest.webContents.executeJavaScript('window.fixtureWaitForScrollDrop=true');
+  await engine.call('moveTitle',{title:'Existing A',position:1});
+  assert.equal((await engine.call('pins')).pins[1],'Existing A','A scroll completes a deferred drop before inventory validation');
+  await guest.webContents.executeJavaScript("renderEditor('Romance')");
   const fallback = await engine.call('search', { title: 'Seasoned Show' });
   assert.equal(fallback.matchType, 'season1'); assert.equal(fallback.matches[0].title, 'Seasoned Show - Season 1');
   await engine.call('choose', { title: fallback.matches[0].title });

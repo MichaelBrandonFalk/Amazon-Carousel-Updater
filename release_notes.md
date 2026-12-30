@@ -5,6 +5,7 @@
 - Resolve duplicate pinned display names by the selected ASIN’s rendered catalog identity. Verify complete edition inventory and order before saving and after reopening.
 - Offset all parsed positions by one when the sheet starts at 1, preserving gaps and leaving the uploaded workbook unchanged. Top 10 stays first.
 - Preserve keyboard-generated clicks needed to complete real Slate drops while continuing to block pointer and wheel interference during a move.
+- Complete a deferred drop animation with normal page scrolling, then verify the whole list. Never synthesize a drop event or rewrite page order; retry only a completed, unchanged drop.
 - Wait for drag scrolling to settle before dropping; retry a no-op drop at most twice, only after verifying the complete title and identity inventory is unchanged. Preserve position gaps in final storefront staging.
 - Include requested titles, search terms, selected editions, release years, and carousel outcomes in the readable local report.
 - Preserve local sign-in options, package identities, existing titles, safe failure recovery, and the checked cross-platform release pipeline.
