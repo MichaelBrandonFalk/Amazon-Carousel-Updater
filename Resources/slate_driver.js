@@ -46,9 +46,15 @@
       .replace(/\s*Remove\s*$/, '').trim();
   };
   const pins = () => rows().map(rowTitle);
+  const rowKey = row => {
+    const handle = row.matches('[data-rbd-draggable-id],[data-rbd-drag-handle-draggable-id]') ? row : row.querySelector('[data-rbd-draggable-id],[data-rbd-drag-handle-draggable-id],[data-rfd-drag-handle-draggable-id]');
+    const raw = row.getAttribute('data-catalog-key') || handle?.getAttribute('data-rbd-draggable-id') || handle?.getAttribute('data-rbd-drag-handle-draggable-id') || handle?.getAttribute('data-rfd-drag-handle-draggable-id') || '';
+    return raw.match(/amzn1\.dv\.gti\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] || raw;
+  };
+  const pinKeys = () => rows().map(rowKey);
   if (!window.ACUInputGuard) {
     const guard = event => {
-      if (!window.ACUTitleMove) return;
+      if (!window.ACUTitleMove || (event.type === 'click' && event.detail === 0)) return;
       event.preventDefault(); event.stopImmediatePropagation();
     };
     for (const type of ['pointerdown', 'mousedown', 'click', 'wheel', 'touchstart']) document.addEventListener(type, guard, { capture: true, passive: false });
@@ -69,7 +75,7 @@
     }, 8000);
     return previous;
   };
-  const titleCheck = async ({ before, targets, additions = [] }) => {
+  const titleCheck = async ({ before, targets, additions = [], beforeKeys, targetKeys, additionKeys = [] }) => {
     const current = await settledPins();
     const counts = values => values.reduce((map, value) => map.set(value, (map.get(value) || 0) + 1), new Map());
     const expectedCounts = counts(before.concat(additions)), actualCounts = counts(current);
@@ -85,7 +91,13 @@
     if (missing.length) problems.push('missing titles/copies: ' + missing.join('; '));
     if (unexpected.length) problems.push('unexpected titles/copies: ' + unexpected.join('; '));
     if (mismatch >= 0) problems.push(`remaining title ${mismatch + 1}: expected "${wantedExtras[mismatch]}", found "${actualExtras[mismatch] || '(empty)'}"`);
-    return { ok: problems.length === 0, detail: problems.join('. '), pins: current };
+    if (beforeKeys) {
+      const keys = pinKeys(), expectedKeys = beforeKeys.concat(additionKeys);
+      if (keys.some(key=>!key) || new Set(keys).size!==keys.length || !same([...keys].sort(), [...expectedKeys].sort())) problems.push('Complete catalog identity inventory did not verify');
+      if (!same(keys.slice(0,targetKeys.length),targetKeys)) problems.push('Selected catalog edition order did not verify');
+      if (!same(beforeKeys.filter(k=>!targetKeys.includes(k)),keys.filter(k=>!targetKeys.includes(k)))) problems.push('Remaining catalog edition order did not verify');
+    }
+    return { ok: problems.length === 0, detail: problems.join('. '), pins: current, keys: pinKeys() };
   };
   const railRows = () => Array.from(document.querySelectorAll('.storefront-carousel'));
   const order = () => railRows().map(el => {
@@ -170,42 +182,52 @@
   const candidates = () => {
     const scope = section().querySelector('.title-search');
     if (!scope) throw Error('Title search is not available in the safe section.');
-    return Array.from(scope.querySelectorAll('*')).filter(el => visible(el) && text(el) && !el.querySelector('input') && !el.closest('.title-pinning-draggable') && !Array.from(el.children).some(child => text(child) === text(el)));
+    return Array.from(scope.querySelectorAll('[data-testid="title-search-result"],.title-search-result-option')).filter(visible).map(el=>{
+      const title=text(el.querySelector('.title-search-result-option-title-name'));
+      const detail=text(el.querySelector('.title-search-result-option-metadata'));
+      const year=detail.match(/(?:^|[•\s])((?:18|19|20|21)\d{2})(?=$|[•\s])/);
+      return {el,title,detail,asin:el.getAttribute('data-asin')||'',year:year?Number(year[1]):null};
+    }).filter(r=>r.title);
   };
   const search = async ({ title }) => {
     const input = section().querySelector('input.title-search-input');
-    if (!input) throw Error('Title search is unavailable.');
-    const seasonKey = norm(title) + 'season1';
-    const allowSeason = !/season\s*\d+/i.test(title);
-    const read = () => {
-      const all = candidates();
-      return { exact: all.filter(el => norm(text(el)) === norm(title)), season: allowSeason ? all.filter(el => norm(text(el)) === seasonKey) : [] };
-    };
-    const query = async value => {
-      setValue(input, value);
-      // Ignore stale results during the catalog's search debounce.
-      await sleep(1000);
-      const deadline = Date.now() + 7000;
-      let result = read();
-      while (!result.exact.length && !result.season.length && Date.now() < deadline) { check(); await sleep(200); result = read(); }
-      return result;
-    };
-    let found = await query(title);
-    if (found.exact.length !== 1 && found.season.length !== 1 && allowSeason) found = await query(title + ' Season 1');
-    const exact = found.exact.length === 1;
-    const result = exact ? found.exact : (found.season.length === 1 ? found.season : []);
-    return { matchType: exact ? 'exact' : 'season1', reason: result.length ? '' : 'No unique exact title or Season 1 match', matches: result.map(el => ({ title: text(el), detail: text(el.parentElement).slice(0, 500) })) };
+    if (!input || !globalThis.ACUCatalog) throw Error('Title search policy is unavailable.');
+    const attempts=[];
+    for(const query of globalThis.ACUCatalog.queries(title)) {
+      setValue(input, query);
+      await sleep(1000); check();
+      let found=candidates(), last=JSON.stringify(found.map(({title,asin,year})=>({title,asin,year}))), since=Date.now();
+      const deadline=Date.now()+7000;
+      while(Date.now()<deadline){
+        check();
+        const current=candidates(), signature=JSON.stringify(current.map(({title,asin,year})=>({title,asin,year})));
+        if(signature!==last){last=signature;since=Date.now();}
+        found=current;
+        const panel=section().querySelector('[data-testid="title-search-results"],.title-search-select');
+        if(Date.now()-since>=500 && (found.length || /no (?:matching )?(?:titles|results)|not found/i.test(text(panel))))break;
+        await sleep(150);
+      }
+      attempts.push({query,count:found.length});
+      if(!found.length)continue;
+      const result=globalThis.ACUCatalog.select(title,found.map(({el,...record})=>record));
+      return {...result,query,attempts};
+    }
+    return {matches:[],reason:'No catalog results after all search fallbacks',attempts};
   };
-  const choose = async ({ title }) => {
-    const matches = candidates().filter(el => norm(text(el)) === norm(title));
-    if (matches.length !== 1) throw Error('The title result is no longer unique: ' + title);
-    const before = pins().length;
-    click(matches[0]);
-    await wait(() => pins().length === before + 1);
-    return { pins: pins() };
+  const choose = async ({ title, asin = '' }) => {
+    const matches = candidates().filter(r => asin ? r.asin===asin : norm(r.title)===norm(title));
+    if (matches.length !== 1 || norm(matches[0].title)!==norm(title)) throw Error('The selected catalog result is no longer unique: ' + title);
+    const before=pins();
+    click(matches[0].el);
+    await wait(()=>pins().length>before.length || section().querySelector('input.title-search-input')?.value==='');
+    const current=await settledPins();
+    return {pins:current,alreadyPresent:same(current,before)};
   };
-  const prepareTitleMove = ({ title, position }) => {
-    const current = rows(), source = current.findIndex(el => rowTitle(el) === title);
+  const prepareTitleMove = ({ title, position, key = '' }) => {
+    const current = rows(), matching=current.filter(el=>key ? rowKey(el)===key : rowTitle(el)===title);
+    if(matching.length!==1) throw Error('Cannot identify one pinned catalog edition: '+title);
+    const source = current.indexOf(matching[0]);
+    if(rowTitle(matching[0])!==title)throw Error('Pinned catalog identity has an unexpected display name.');
     if (source < 0 || !Number.isInteger(position) || position < 0 || position >= current.length) throw Error('Pinned title or target position is unavailable.');
     const row = current[source];
     if (source === position) { window.ACUTitleMove = null; return { source, position }; }
@@ -216,7 +238,9 @@
     if (source !== position && document.activeElement !== handle) throw Error('Cannot focus the title drag handle. No carousel was saved.');
     const expected = current.map(rowTitle);
     expected.splice(position, 0, expected.splice(source, 1)[0]);
-    window.ACUTitleMove = { title, position, expected, handle, handleId: handle.getAttribute('data-rbd-drag-handle-draggable-id') || handle.getAttribute('data-rfd-drag-handle-draggable-id') };
+    const expectedKeys = current.map(rowKey);
+    expectedKeys.splice(position,0,expectedKeys.splice(source,1)[0]);
+    window.ACUTitleMove = { title, key, position, expected, expectedKeys, handle, handleId: handle.getAttribute('data-rbd-drag-handle-draggable-id') || handle.getAttribute('data-rfd-drag-handle-draggable-id') };
     return { source, position };
   };
   const titleKeyTarget = () => {
@@ -231,7 +255,7 @@
     titleKeyTarget();
     const move = window.ACUTitleMove;
     if (!move) throw Error('No title move is active.');
-    return { index: pins().indexOf(move.title), top: move.handle.getBoundingClientRect().top,
+    return { index: move.key ? pinKeys().indexOf(move.key) : pins().indexOf(move.title), top: move.handle.getBoundingClientRect().top,
       announcement: Array.from(document.querySelectorAll('[id^="rbd-announcement-"],[id^="rfd-announcement-"]')).map(text).join(' ') };
   };
   const waitTitleStep = async ({ previous, position }) => {
@@ -246,15 +270,27 @@
     await sleep(300); check();
     return titleDragState();
   };
+  const readyTitleDrop = async () => {
+    let previous='',since=Date.now();
+    await wait(()=>{
+      if(!titleKeyTarget().safe)throw Error('Focus left the title drag handle before drop.');
+      const handle=window.ACUTitleMove.handle,rect=handle.getBoundingClientRect(),scroll=[];
+      for(let el=handle.parentElement;el;el=el.parentElement)scroll.push(el.scrollTop,el.scrollLeft);
+      const current=JSON.stringify([Math.round(rect.top*10),Math.round(rect.left*10),...scroll]);
+      if(current!==previous){previous=current;since=Date.now();}
+      return Date.now()-since>=450;
+    },8000);
+    return {ready:true};
+  };
   const verifyTitleMove = async ({ title, position }) => {
-    const expected = window.ACUTitleMove.expected;
-    try { await wait(() => same(pins(), expected), 8000); }
+    const {expected, expectedKeys} = window.ACUTitleMove;
+    try { await wait(() => same(pins(), expected) && same(pinKeys(),expectedKeys), 8000); }
     catch {
       check();
-      throw Error('Complete list did not verify after moving ' + title + ' to slot ' + (position + 1) + '. ' + listDifference(expected, pins()) + '. No carousel was saved.');
+      throw Error('Complete list did not verify after moving ' + title + ' to slot ' + (position + 1) + '. ' + listDifference(expected, pins()) + '. Slate drag message: ' + titleDragState().announcement + '. No carousel was saved.');
     }
     const current = await settledPins();
-    if (!same(current, expected)) throw Error('Title list changed after the drop settled. ' + listDifference(expected, current) + '. No carousel was saved.');
+    if (!same(current, expected) || !same(pinKeys(), expectedKeys)) throw Error('Title list changed after the drop settled. ' + listDifference(expected, current) + '. No carousel was saved.');
     window.ACUTitleMove = null;
     return { pins: current };
   };
@@ -271,8 +307,28 @@
     click(button(modal, 'Schedule'));
     return { submitted: true };
   };
+  const catalogLookup = async ({ asin }) => {
+    if(!/^B[A-Z0-9]{9}$/.test(asin))throw Error('Invalid catalog ASIN.');
+    const input=await wait(()=>document.querySelector('input[placeholder="Search for..."]'),30000);
+    const previous=location.href;
+    setValue(input,asin);
+    for(const type of ['keydown','keypress','keyup'])input.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,charCode:type==='keypress'?13:0,which:13,bubbles:true,cancelable:true}));
+    await wait(()=>location.href!==previous && input.value==='',15000);
+    let last='',since=Date.now(), found=[];
+    await wait(()=>{
+      found=Array.from(document.querySelectorAll('table tbody tr')).map(row=>({title:text(row.querySelector('td')),key:text(row).match(/amzn1\.dv\.gti\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0]})).filter(row=>row.key);
+      const signature=JSON.stringify(found);if(signature!==last){last=signature;since=Date.now();}
+      return found.length===1 && Date.now()-since>=800;
+    },20000);
+    return {...found[0],asin};
+  };
+  const renderedCatalogIdentity = ({asin}) => {
+    const found=candidates().filter(r=>r.asin===asin),key=found.length===1 ? found[0].el.getAttribute('data-catalog-key') : '';
+    if(!key)throw Error('No rendered fixture catalog identity.');
+    return {key,asin};
+  };
   window.ACU = {
-    state, waitEditor, overviewSnapshot, verifySavedOrder, titleCheck, endTitleMove: () => { window.ACUTitleMove = null; return {}; }, order: () => ({ order: order() }), pins: async () => ({ pins: await settledPins(), editorName: editorName() }),
+    state, waitEditor, overviewSnapshot, verifySavedOrder, titleCheck, endTitleMove: () => { window.ACUTitleMove = null; return {}; }, order: () => ({ order: order() }), pins: async () => ({ pins: await settledPins(), keys: pinKeys(), editorName: editorName() }),
     resume: () => { window.ACUCancelled = false; return {}; },
     cancel: () => { window.ACUCancelled = true; return {}; },
     open: ({ name }) => {
@@ -299,7 +355,7 @@
       await wait(() => same(order().map(norm), expected.map(norm)));
       return { order: order() };
     },
-    search, choose, prepareTitleMove, titleDragState, titleKeyTarget, waitTitleStep, verifyTitleMove,
+    search, choose, catalogLookup, renderedCatalogIdentity, prepareTitleMove, titleDragState, titleKeyTarget, waitTitleStep, readyTitleDrop, verifyTitleMove,
     clearSearch: () => { setValue(section().querySelector('input.title-search-input'), ''); return {}; },
     publishCarousel: async () => {
       section();

@@ -16,6 +16,7 @@ for ARCH in arm64 x86_64; do
     -framework AppKit -framework WebKit -o ".build/updater-${ARCH}"
 done
 lipo -create .build/updater-arm64 .build/updater-x86_64 -output "$APP/Contents/MacOS/CarouselUpdater"
+cp Resources/catalog_matching.js "$APP/Contents/Resources/"
 cp Resources/slate_driver.js "$APP/Contents/Resources/"
 cp Resources/slate_fixture.html "$APP/Contents/Resources/"
 cp Resources/report_template.html "$APP/Contents/Resources/"

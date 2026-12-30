@@ -12,6 +12,10 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   assert.equal(request.ok, true); assert.equal(guest.getVisible(), false);
   await win.webContents.executeJavaScript('window.updater.action("modal", false)');
   assert.equal(guest.getVisible(), true);
+  await guest.webContents.executeJavaScript('renderCatalogLookup()');
+  const joined=await engine.call('catalogLookup',{asin:'B000000103'});
+  assert.equal(joined.key,'amzn1.dv.gti.00000000-0000-4000-8000-000000000103');
+  await guest.webContents.executeJavaScript("history.replaceState({},'',location.pathname);renderOverview()");
   const sheet = { name: 'Synthetic weekly sheet', rails: [
     { position: 2, name: 'Unresolved rail', titles: ['Three', 'Missing Catalog Title', 'One'], dynamic: false },
     { position: 3, name: 'Romance', titles: ['Target One', 'Target Two', 'Target Three', 'Target Four', 'Target Five', 'Target Six'], dynamic: false },
@@ -48,6 +52,23 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   assert.deepEqual((await engine.call('order')).order, originalScopeOrder, 'Selected-only up/down controls preserve all other rails');
 
   await guest.webContents.executeJavaScript('renderEditor("Romance")');
+  for(const [title,expected] of [['Model Builder','Model Builder: The Story'],['Synthetic Book','Synthetic Book'],['VT: Little Ones Can Do Big Things Too!','Little Ones Can Do Big Things Too'],['The Two Synthetic Thieves','Two Synthetic Thieves'],['Christmas Wrapped in Loe','Christmas Wrapped in Love'],['The Redemption of Hnery Myers','The Redemption of Henry Example']]){
+    const result=await engine.call('search',{title});assert.equal(result.matches[0]?.title,expected,title);
+    if(title==='Synthetic Book')assert.equal(result.matches[0].year,2025);
+  }
+  await guest.webContents.executeJavaScript(`window.fixtureOriginalPins=data.pins.Romance;data.pins.Romance=['Synthetic Book','Existing A','Synthetic Book','Existing B','Existing C'];data.pinKeys={Romance:['synthetic-book-old','Existing A','synthetic-book-new','Existing B','Existing C']};renderEditor('Romance')`);
+  const duplicateSearch=await engine.call('search',{title:'Synthetic Book'});
+  const identity=await engine.call('lookupCatalogIdentity',{asin:duplicateSearch.matches[0].asin});
+  assert.equal(identity.key,'synthetic-book-new');
+  const duplicateBefore=await engine.call('pins');
+  await engine.call('moveTitle',{title:'Synthetic Book',key:identity.key,position:0});
+  assert.equal((await engine.call('pins')).keys[0],identity.key);
+  assert.equal((await engine.call('titleCheck',{before:duplicateBefore.pins,targets:['Synthetic Book'],beforeKeys:duplicateBefore.keys,targetKeys:[identity.key]})).ok,true);
+  await guest.webContents.executeJavaScript(`data.pins.Romance=window.fixtureOriginalPins;delete data.pinKeys;renderEditor('Romance')`);
+  await guest.webContents.executeJavaScript('window.fixtureIgnoreNextDrop=true');
+  await engine.call('moveTitle',{title:'Existing A',position:1});
+  assert.equal((await engine.call('pins')).pins[1],'Existing A','An unchanged no-op drop is safely retried');
+  await guest.webContents.executeJavaScript("renderEditor('Romance')");
   const fallback = await engine.call('search', { title: 'Seasoned Show' });
   assert.equal(fallback.matchType, 'season1'); assert.equal(fallback.matches[0].title, 'Seasoned Show - Season 1');
   await engine.call('choose', { title: fallback.matches[0].title });
@@ -61,6 +82,8 @@ async function runSelfTest({ engine, guest, win, setWorkbook }) {
   await guest.webContents.executeJavaScript('window.fixtureRowHandle=true;window.fixtureTransientDrop=true;window.fixtureAvailabilityNote=true;renderEditor("Romance")');
   await engine.call('prepareTitleMove', { title: 'Existing A', position: 1 });
   assert.equal(await guest.webContents.executeJavaScript('document.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY:100}))'), false, 'Wheel input must be blocked during a move');
+  assert.equal(await guest.webContents.executeJavaScript('document.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,detail:0}))'),true,'Keyboard-generated clicks must reach Slate drag completion');
+  assert.equal(await guest.webContents.executeJavaScript('document.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,detail:1}))'),false,'Pointer clicks must remain blocked during a drag');
   await engine.call('endTitleMove');
   assert.equal(await guest.webContents.executeJavaScript('document.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY:100}))'), true, 'Wheel input must be restored after cleanup');
   await engine.call('moveTitle', { title: 'Existing A', position: 1 });

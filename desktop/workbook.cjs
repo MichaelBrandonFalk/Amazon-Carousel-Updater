@@ -68,7 +68,12 @@ function parseWorkbook(bytes) {
       if (!dynamic && new Set(titles.map(normalize)).size !== titles.length) throw Error(`${railName} has duplicate leading title targets.`);
       rails.push({ position, name: railName, titles: dynamic ? [] : titles, dynamic });
     }
-    if (rails.length) sheets.push({ name, rails: rails.sort((a, b) => a.position - b.position) });
+    if (rails.length) {
+      rails.sort((a,b)=>a.position-b.position);
+      const shift=rails[0].position===1?1:0;
+      if(shift && rails.some(r=>r.position>=1000))throw Error(`${name}: shifted position exceeds 1000.`);
+      sheets.push({name,rails:rails.map(r=>({...r,position:r.position+shift}))});
+    }
   }
   if (!sheets.length) throw Error('No visible worksheet has Position and Rail Name headers.');
   return sheets;

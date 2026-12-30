@@ -293,3 +293,32 @@ test('starting a targeted run retains its own scope after clearing the previous 
  await engine.run(sheet,false,{scope:{mode:'one',name:'Romance'}});
  assert.equal(engine.runScope,'Carousel: Romance');assert.equal(engine.logs.includes('Previous workbook'),false);
 });
+
+test('duplicate display names use selected ASIN identity, preserve older edition, and save other matches despite a missing title',async()=>{
+ let pins=['Example Book','Keep','Example Book','Found','Tail'];let keys=['old','keep','new','found','tail'];let saves=0,lookups=0;
+ const adapter={async call(command,input){
+  if(command==='pins')return {pins:pins.slice(),keys:keys.slice()};
+  if(command==='search')return input.title==='Example Book'?{matches:[{title:'Example Book',asin:'B000000123',year:2025}],query:'Example Book',reason:'Most recent release year: 2025'}:{matches:[],reason:'No results'};
+  if(command==='lookupCatalogIdentity'){lookups++;return {key:'new'};}
+  if(command==='moveTitle'){const source=keys.indexOf(input.key);assert.ok(source>=0);pins.splice(input.position,0,pins.splice(source,1)[0]);keys.splice(input.position,0,keys.splice(source,1)[0]);}
+  if(command==='titleCheck'){assert.deepEqual(input.targetKeys,['new','found']);assert.deepEqual(keys,['new','found','old','keep','tail']);return {ok:true,pins:pins.slice()};}
+  if(command==='schedule')saves++;
+  return {};
+ }};
+ const engine=new Engine(adapter);engine.open=engine.overview=engine.pause=async()=>{};engine.wait=async()=>({});
+ await engine.updateContent({name:'Example',position:2,titles:['Example Book','Missing','Found']});
+ assert.equal(lookups,1);assert.equal(saves,1);assert.equal(engine.statuses.Example,'Saved (partial)');
+ assert.deepEqual(engine.entries.filter(e=>e.kind==='not_added').map(e=>e.title),['Missing']);
+});
+test('an appended title must be saved even when the old list was already its prefix',async()=>{
+ const run=contentEngine({initialPins:['Found A','Found B','Keep','Tail','Other']});
+ await run.engine.updateContent({name:'Synthetic',position:2,titles:['Found A','New Title']});
+ assert.equal(run.writes.length,1);
+});
+
+test('all-carousel staging honors actual sheet positions and leaves extras in position gaps',async()=>{
+ const adapter=fakeAdapter(),engine=new Engine(adapter);
+ await engine.run({name:'Gapped sheet',rails:[{name:'Romance',position:3,titles:[]}]},false);
+ assert.equal(engine.staged,null,'Romance already at position 3; preserve the extra rail in gap 2');
+ assert.equal(adapter.calls.includes('moveRail'),false);
+});

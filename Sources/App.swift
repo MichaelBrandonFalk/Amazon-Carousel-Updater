@@ -50,6 +50,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     var verifiedDrafts = 0
     var unresolved: [String] = []
     var currentTask: Task<Void, Never>?
+    var identityCache: [String: [String: Any]] = [:]
     var driver = ""
     var selfTest = CommandLine.arguments.contains("--self-test")
     var testOnly = false
@@ -62,7 +63,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             guard let scriptURL = Bundle.main.url(forResource: "slate_driver", withExtension: "js") else { throw AppFailure("The app is missing its browser driver. Download a fresh release.") }
-            driver = try String(contentsOf: scriptURL, encoding: .utf8)
+            guard let policyURL = Bundle.main.url(forResource: "catalog_matching", withExtension: "js") else { throw AppFailure("The app is missing its catalog policy.") }
+            driver = try String(contentsOf: policyURL, encoding: .utf8) + "\n" + String(contentsOf: scriptURL, encoding: .utf8)
             buildMenus()
             if let logoURL = Bundle.main.url(forResource: "app-logo", withExtension: "png"), let logo = NSImage(contentsOf: logoURL) {
                 NSApp.applicationIconImage = logo
@@ -370,6 +372,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             let prefix = target.path.replacingOccurrences(of: "storefront/overview", with: "")
             guard webView.url?.path.hasPrefix(prefix) == true else { throw AppFailure("The browser is on a different storefront. Open the selected storefront before running.") }
         }
+        if command == "lookupCatalogIdentity" {
+            do { return try await lookupCatalogIdentity(input) }
+            catch { let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription; throw AppFailure("Catalog identity: \(detail)") }
+        }
         let body = driver + "\nreturn JSON.stringify(await window.ACU[command](input));"
         let value: Any?
         do {
@@ -379,6 +385,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             throw AppFailure("\(command): \(detail)")
         }
         guard let json = value as? String, let data = json.data(using: .utf8), let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw AppFailure("Slate returned an unreadable browser response.") }
+        return result
+    }
+    func lookupCatalogIdentity(_ input: [String: Any]) async throws -> [String: Any] {
+        guard let asin = input["asin"] as? String, asin.range(of: "^B[A-Z0-9]{9}$", options: .regularExpression) != nil else { throw AppFailure("Invalid catalog ASIN.") }
+        if selfTest { return try await call("renderedCatalogIdentity", input) }
+        if let cached = identityCache[asin] { return cached }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = webView.configuration.websiteDataStore
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let auxiliary = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), configuration: config)
+        auxiliary.navigationDelegate = self
+        defer { auxiliary.stopLoading(); auxiliary.navigationDelegate = nil }
+        auxiliary.load(URLRequest(url: URL(string: "https://slate.amazon.com/catalog/titles")!))
+        let deadline = Date().addingTimeInterval(40)
+        var ready = false
+        while Date() < deadline {
+            try checkCancelled()
+            if auxiliary.url?.host == "slate.amazon.com", !auxiliary.isLoading,
+               (try? await auxiliary.evaluateJavaScript("!!document.querySelector('input[placeholder=\"Search for...\"]')")) as? Bool == true { ready = true; break }
+            try await pause(250)
+        }
+        guard ready else { throw AppFailure("Catalog identity view did not finish loading.") }
+        let body = driver + "\nreturn JSON.stringify(await window.ACU.catalogLookup(input));"
+        guard let json = try await auxiliary.callAsyncJavaScript(body, arguments: ["input": input], in: nil, contentWorld: .page) as? String,
+              let data = json.data(using: .utf8), let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let key = result["key"] as? String, !key.isEmpty else { throw AppFailure("Catalog identity did not verify.") }
+        identityCache[asin] = result
         return result
     }
     func sendTitleKey(_ key: String, allowCancelled: Bool = false) async throws {
@@ -392,9 +425,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) else { throw AppFailure("Cannot create browser keyboard input.") }
             window.sendEvent(event)
+            if type == .keyDown { try await Task.sleep(nanoseconds: 40_000_000) }
         }
     }
     func moveTitleWithNativeKeys(_ input: [String: Any]) async throws -> [String: Any] {
+        let original = try await call("pins")
+        for attempt in 0..<3 {
+            do { return try await titleMoveAttempt(input) }
+            catch {
+                try checkCancelled()
+                let observed = try await call("pins")
+                let unchanged = (observed["pins"] as? [String]) == (original["pins"] as? [String]) && (observed["keys"] as? [String]) == (original["keys"] as? [String])
+                guard attempt < 2, unchanged, error.localizedDescription.contains("Complete list did not verify") else { throw error }
+                log("Retrying an uncommitted title move after verifying the complete list is unchanged (attempt \(attempt + 2)/3).")
+                try await pause(800)
+            }
+        }
+        throw AppFailure("Title move did not verify.")
+    }
+    func titleMoveAttempt(_ input: [String: Any]) async throws -> [String: Any] {
         window.makeFirstResponder(webView)
         let move = try await call("prepareTitleMove", input)
         guard let source = move["source"] as? Int, let target = move["position"] as? Int else { throw AppFailure("Cannot identify the title move.") }
@@ -406,6 +455,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 try await sendTitleKey(source > target ? "ArrowUp" : "ArrowDown")
                 _ = try await call("waitTitleStep", ["previous": previous, "position": source + (source > target ? -step : step)])
             }
+            _ = try await call("readyTitleDrop")
             try await sendTitleKey("Space")
             return try await call("verifyTitleMove", input)
         } catch {
@@ -506,7 +556,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 var target = [reservedRail] + remaining.map(\.name)
                 if targeted && !preservePositions { target = try await stageSelectedOrder(remaining) }
                 if testOnly {
-                    if !targeted { target = try await stageOrder(target) }
+                    if !targeted { target = try await stageSelectedOrder(remaining) }
                     log(targeted ? "TEST VERIFIED: selected scope checked; no publish submitted." : "TEST VERIFIED: complete storefront carousel order, Top 10 first, and extra rails preserved; no publish submitted.")
                     try await freshOverview()
                     statusLabel.stringValue = "Test complete • \(verifiedDrafts) drafts verified • \(unresolved.count) unresolved • \(reportEntries.filter { $0["kind"] as? String == "issue" }.count) carousel issues"
@@ -515,7 +565,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                     busy = false; self.testOnly = false; table.reloadData(); updateControls(); return
                 }
                 try await returnToOverview()
-                if !targeted { target = try await stageOrder(target) }
+                if !targeted { target = try await stageSelectedOrder(remaining) }
                 let state = try await call("state")
                 let pending = !preservePositions && state["publishEnabled"] as? Bool == true
                 stagedOrder = pending ? target : nil
@@ -571,18 +621,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         guard savePosition >= 2, savePosition <= 1000 else { throw AppFailure("Position 1 is reserved for Top 10; use a valid carousel position from 2 to 1000.") }
         statuses[rail.name] = "Checking"; table.reloadData()
         try await openEditor(rail, prepared: orderBefore != nil)
-        let before = try await call("pins")["pins"] as? [String] ?? []
+        let snapshot = try await call("pins")
+        let before = snapshot["pins"] as? [String] ?? []
+        let keys = snapshot["keys"] as? [String] ?? []
+        let beforeKeys: [String]? = keys.count == before.count && !keys.contains("") && Set(keys).count == keys.count ? keys : nil
+        var workingKeys = beforeKeys
+        var targetKeys: [String] = [], additionKeys: [String] = []
         var targets: [String] = []
         var additions: [String] = []
         var working = before
         let warningStart = unresolved.count
         for title in rail.titles {
-            let existing: String?
+            var existing: String? = nil
+            var existingProblem = ""
             do { existing = try existingPinnedTitle(title, pins: working) }
-            catch { try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
+            catch { existingProblem = error.localizedDescription }
             if let resolved = existing {
                 if targets.contains(resolved) { try await unresolvedTitle(rail, title: title, detail: "duplicates an already matched title"); continue }
                 targets.append(resolved)
+                if let keys = workingKeys, let index = working.firstIndex(of: resolved) { targetKeys.append(keys[index]) }
                 if normalized(resolved) != normalized(title) { log("\(rail.name): \(title) → \(resolved)") }
             } else {
                 let result: [String: Any]
@@ -590,18 +647,47 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
                 catch { try checkCancelled(); try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
                 let matches = result["matches"] as? [[String: Any]] ?? []
                 guard matches.count == 1, let match = matches.first?["title"] as? String else {
-                    try await unresolvedTitle(rail, title: title, detail: result["reason"] as? String ?? "no unique catalog match"); continue
+                    try await unresolvedTitle(rail, title: title, detail: [existingProblem, result["reason"] as? String ?? "no unique catalog match"].filter { !$0.isEmpty }.joined(separator: "; ")); continue
+                }
+                let record = matches[0]
+                if let query = result["query"] as? String {
+                    reportEntries.append(["kind": "selection", "position": rail.position, "carousel": rail.name, "title": title, "resolved": match, "query": query, "year": record["year"] as? Int ?? 0, "asin": record["asin"] as? String ?? "", "reason": result["reason"] as? String ?? ""])
+                    log("\(rail.name): catalog selected \(match) using “\(query)” — \(result["reason"] as? String ?? "catalog match").")
+                }
+                let pinned = working.indices.filter { normalized(working[$0]) == normalized(match) }
+                var selectedKey = ""
+                if pinned.count > 1 {
+                    do {
+                        guard workingKeys != nil else { throw AppFailure("Pinned catalog identities are unavailable") }
+                        let identity = try await call("lookupCatalogIdentity", ["asin": record["asin"] as? String ?? ""])
+                        guard let key = identity["key"] as? String, !key.isEmpty else { throw AppFailure("Catalog did not identify the selected ASIN") }
+                        selectedKey = key
+                    } catch { try checkCancelled(); try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
+                }
+                let resolvedIndex = !selectedKey.isEmpty ? workingKeys?.firstIndex(of: selectedKey) : (pinned.count == 1 ? pinned.first : nil)
+                if let index = resolvedIndex {
+                    let resolved = working[index]
+                    if workingKeys != nil ? targetKeys.contains(workingKeys![index]) : targets.contains(resolved) { try await unresolvedTitle(rail, title: title, detail: "duplicates an already matched title"); continue }
+                    targets.append(resolved)
+                    if let keys = workingKeys { targetKeys.append(keys[index]) }
+                    continue
                 }
                 if targets.contains(match) { try await unresolvedTitle(rail, title: title, detail: "duplicates an already matched title"); continue }
-                do { _ = try await call("choose", ["title": match]) }
+                do { _ = try await call("choose", ["title": match, "asin": record["asin"] as? String ?? ""]) }
                 catch {
                     try checkCancelled()
                     let observed = try await call("pins")["pins"] as? [String] ?? []
                     if observed == working { try await unresolvedTitle(rail, title: title, detail: error.localizedDescription); continue }
                     guard observed == working + [match] else { throw AppFailure("\(rail.name): uncertain title addition; no carousel was saved.") }
                 }
-                let observed = try await call("pins")["pins"] as? [String] ?? []
+                let observedSnapshot = try await call("pins")
+                let observed = observedSnapshot["pins"] as? [String] ?? []
                 guard observed == working + [match] else { throw AppFailure("\(rail.name): added title inventory did not verify; no carousel was saved.") }
+                if let oldKeys = workingKeys {
+                    let keys = observedSnapshot["keys"] as? [String] ?? []
+                    guard keys.count == oldKeys.count + 1, Array(keys.dropLast()) == oldKeys, let key = keys.last, !key.isEmpty, !oldKeys.contains(key), selectedKey.isEmpty || key == selectedKey else { throw AppFailure("Added catalog identity did not verify; no carousel was saved.") }
+                    workingKeys = keys; targetKeys.append(key); additionKeys.append(key)
+                }
                 working = observed
                 targets.append(match); additions.append(match)
                 log("\(rail.name): added \(match).")
@@ -616,22 +702,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             statuses[rail.name] = "No matched titles"; log("\(rail.name): no titles matched; carousel unchanged.")
             _ = try await call("clearSearch"); try await returnToOverview(); return
         }
-        if Array(before.prefix(targets.count)) == targets {
+        if additions.isEmpty && Array(before.prefix(targets.count)) == targets && (beforeKeys == nil || Array(beforeKeys!.prefix(targetKeys.count)) == targetKeys) {
             statuses[rail.name] = partial ? "Correct (partial)" : "Already correct"; log("\(rail.name): matched titles already correct\(partial ? "; unresolved titles reported" : "").")
             _ = try await call("clearSearch"); try await returnToOverview(); return
         }
-        guard Set(targets.map(normalized)).count == targets.count else { throw AppFailure("Two workbook titles resolve to the same catalog title on \(rail.name).") }
+        guard Set(beforeKeys != nil ? targetKeys : targets.map(normalized)).count == targets.count else { throw AppFailure("Two workbook titles resolve to the same catalog title on \(rail.name).") }
         statuses[rail.name] = "Updating"; table.reloadData()
         _ = try await call("clearSearch")
         contentPhase = "reorder"
         for (index, title) in targets.enumerated() {
-            guard let source = working.firstIndex(of: title) else { throw AppFailure("Target title disappeared before reordering.") }
+            guard let source = workingKeys != nil ? workingKeys!.firstIndex(of: targetKeys[index]) : working.firstIndex(of: title) else { throw AppFailure("Target title disappeared before reordering.") }
             if source == index { continue }
             activeTitle = title
-            _ = try await call("moveTitle", ["title": title, "position": index])
+            var move: [String: Any] = ["title": title, "position": index]
+            if workingKeys != nil { move["key"] = targetKeys[index] }
+            _ = try await call("moveTitle", move)
+            if workingKeys != nil { let movedKey = workingKeys!.remove(at: source); workingKeys!.insert(movedKey, at: index) }
             working.insert(working.remove(at: source), at: index)
         }
-        let validation = ["before": before, "targets": targets, "additions": additions]
+        var validation = ["before": before, "targets": targets, "additions": additions]
+        if let beforeKeys = beforeKeys { validation["beforeKeys"] = beforeKeys; validation["targetKeys"] = targetKeys; validation["additionKeys"] = additionKeys }
         let checked = try await call("titleCheck", validation)
         guard checked["ok"] as? Bool == true else { throw AppFailure("\(rail.name): \(checked["detail"] as? String ?? "Title validation failed"). No carousel was saved.") }
         if (checked["pins"] as? [String] ?? []).count < 5 {
@@ -752,6 +842,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSTableViewDataSourc
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         let host = webView.url?.host ?? ""
         sessionLabel.stringValue = host == "slate.amazon.com" ? (rememberSignIn ? "Amazon Slate • Remembered session" : "Amazon Slate • Private session") : host.contains("amazon.") ? "Amazon sign-in • Complete login here" : (selfTest ? "Synthetic Slate test" : host)
     }

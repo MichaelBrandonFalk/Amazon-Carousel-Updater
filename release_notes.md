@@ -1,3 +1,16 @@
+# V1.16.0
+
+- Accept a single catalog result even when its displayed name differs; select the newest release year when several results are available.
+- Retry empty searches with punctuation / short-prefix cleanup, leading-article removal, then one and two trailing words removed. Skip and report any still-missing title while saving the other verified matches.
+- Resolve duplicate pinned display names by the selected ASIN’s rendered catalog identity. Verify complete edition inventory and order before saving and after reopening.
+- Offset all parsed positions by one when the sheet starts at 1, preserving gaps and leaving the uploaded workbook unchanged. Top 10 stays first.
+- Preserve keyboard-generated clicks needed to complete real Slate drops while continuing to block pointer and wheel interference during a move.
+- Wait for drag scrolling to settle before dropping; retry a no-op drop at most twice, only after verifying the complete title and identity inventory is unchanged. Preserve position gaps in final storefront staging.
+- Include requested titles, search terms, selected editions, release years, and carousel outcomes in the readable local report.
+- Preserve local sign-in options, package identities, existing titles, safe failure recovery, and the checked cross-platform release pipeline.
+
+Validation: unit, native workbook and browser, and Electron browser regressions cover search fallback, newest-year choice, duplicate editions, partial saves, and position offsets. Platform installer tests remain mandatory release gates.
+
 # V1.15.0
 
 - Clear the prior run’s log, report scope, results, and publication authorization when loading another workbook or changing worksheets. Reset native progress and title-step state too.

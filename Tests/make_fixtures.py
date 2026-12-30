@@ -5,7 +5,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 
-def make_workbook(path, duplicate=False):
+def make_workbook(path, duplicate=False, positions=(2, 1, 3)):
     workbook = Element("workbook", {"xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"})
     sheets = SubElement(workbook, "sheets")
     SubElement(sheets, "sheet", {"name": "Visible week", "sheetId": "1", "r:id": "rId1"})
@@ -29,9 +29,9 @@ def make_workbook(path, duplicate=False):
                 SubElement(cell, "v").text = str(value)
 
     row(1, {"A": ("s", 0), "B": ("s", 1), **{chr(67+i): ("inlineStr", f"#{i+1} Title") for i in range(6)}})
-    row(2, {"A": ("n", 2), "B": ("s", 3), "C": ("inlineStr", "Alpha & Beta"), "D": ("inlineStr", "  Second Title  "), "I": ("inlineStr", "IGNORE THIS EXTRA")})
-    row(3, {"A": ("n", 2 if duplicate else 1), "B": ("s", 2), "C": ("inlineStr", "First Title")})
-    row(4, {"A": ("n", 3), "B": ("s", 4), "C": ("s", 5)})
+    row(2, {"A": ("n", positions[0]), "B": ("s", 3), "C": ("inlineStr", "Alpha & Beta"), "D": ("inlineStr", "  Second Title  "), "I": ("inlineStr", "IGNORE THIS EXTRA")})
+    row(3, {"A": ("n", positions[0] if duplicate else positions[1]), "B": ("s", 2), "C": ("inlineStr", "First Title")})
+    row(4, {"A": ("n", positions[2]), "B": ("s", 4), "C": ("s", 5)})
     row(5, {"B": ("inlineStr", "Section marker")})
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", tostring(workbook))
@@ -45,6 +45,9 @@ directory = Path(sys.argv[1])
 directory.mkdir(parents=True, exist_ok=True)
 make_workbook(directory / "valid.xlsx")
 make_workbook(directory / "duplicate.xlsx", duplicate=True)
+make_workbook(directory / "shift_gaps.xlsx", positions=(5, 1, 9))
+make_workbook(directory / "no_shift.xlsx", positions=(5, 2, 9))
+make_workbook(directory / "shift_overflow.xlsx", positions=(2, 1, 1000))
 
 from zipfile import ZIP_STORED
 with ZipFile(directory / "valid.xlsx") as source, ZipFile(directory / "invalid_reference.xlsx", "w", ZIP_DEFLATED) as target:

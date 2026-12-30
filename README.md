@@ -1,21 +1,21 @@
-# Amazon Carousel Updater V1.15.0
+# Amazon Carousel Updater V1.16.0
 
 Standalone desktop app for updating Amazon Slate from a weekly `.xlsx` workbook. Available for macOS, Windows, and Linux Mint. Every distribution includes its own Slate browser and runs without separately installing Codex, Python, Node.js, or an AI subscription/API key.
 
-[Download V1.15.0](https://github.com/MichaelBrandonFalk/Amazon-Carousel-Updater/releases/tag/v1.15.0) · [Public GitHub Pages download page](https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/) · [Separate Codex skill](https://github.com/MichaelBrandonFalk/Amazon-Rails-Update-Via-Spreadsheet)
+[Download V1.16.0](https://github.com/MichaelBrandonFalk/Amazon-Carousel-Updater/releases/tag/v1.16.0) · [Public GitHub Pages download page](https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/) · [Separate Codex skill](https://github.com/MichaelBrandonFalk/Amazon-Rails-Update-Via-Spreadsheet)
 
 ## Platform Downloads
 
 | Platform | File | Installation |
 | --- | --- | --- |
-| macOS 12+, Intel and Apple Silicon | `Amazon-Carousel-Updater-V1.15.0-macOS-universal.zip` | Unzip and move the app to Applications. |
-| Windows 10/11 x64 | `Amazon-Carousel-Updater-V1.15.0-Windows-x64-Setup.exe` | Run the installer; launch from the Start menu. No administrator install required. |
-| Linux Mint 21.x/22.x, Intel/AMD 64-bit | `Amazon-Carousel-Updater-V1.15.0-Linux-amd64.deb` | Open with Package Installer, then launch from the Mint menu. |
+| macOS 12+, Intel and Apple Silicon | `Amazon-Carousel-Updater-V1.16.0-macOS-universal.zip` | Unzip and move the app to Applications. |
+| Windows 10/11 x64 | `Amazon-Carousel-Updater-V1.16.0-Windows-x64-Setup.exe` | Run the installer; launch from the Start menu. No administrator install required. |
+| Linux Mint 21.x/22.x, Intel/AMD 64-bit | `Amazon-Carousel-Updater-V1.16.0-Linux-amd64.deb` | Open with Package Installer, then launch from the Mint menu. |
 
 Linux terminal installation from the download directory:
 
 ```bash
-sudo apt install ./Amazon-Carousel-Updater-V1.15.0-Linux-amd64.deb
+sudo apt install ./Amazon-Carousel-Updater-V1.16.0-Linux-amd64.deb
 amazon-carousel-updater
 ```
 
@@ -36,17 +36,17 @@ Review the source and use your organization's approved installation process. Old
 
 ## Update Rules
 
-- Top 10 in the U.S. stays first. Workbook rails follow, sorted by Position; extra existing rails stay below them.
+- Top 10 in the U.S. stays first. Workbook rails use their parsed Position values; extra existing rails fill position gaps and the remaining tail, retaining their relative order.
 - Full Update edits the first six leading titles in eligible Title pinnings or Title collection lists.
-- Add missing exact catalog matches and reorder existing titles. Preserve every existing title, including duplicate entries and their relative order outside the leading targets.
+- Add missing titles using the catalog policy below and reorder existing titles. Preserve every existing title, including duplicate entries and their relative order outside the leading targets.
 - Title inclusions and Title exclusions are never edited. Dynamic/Leaving Soon rows skip content edits.
 - Missing or ambiguous titles are skipped individually and reported. Matched titles lead the carousel in workbook order, with no gaps; all other existing titles remain after them.
 - Catalog lookup failures and unchanged failed additions skip that title and continue within the same carousel. Uncertain inventory changes still block saving. A carousel with no matched titles is left unchanged; no guessed titles are added. Partial saves are identified in the report.
-- Broad series names reuse the first matching existing season on that rail. The app records the resolved title in its report. It does not guess new seasons from search results.
-- Scheduling uses the workbook Position value for all-carousel runs or when **Use sheet positions for selected carousels** is checked. Targeted Full Update also uses the selected sheet positions by default; uncheck the option to keep current positions. The final storefront order separately reserves slot 1 for Top 10.
+- Broad series names reuse a uniquely resolved existing season on that rail. Catalog searches select a single result or the newest displayed release year; tied or undated results require a unique exact or Season 1 resolution. The report records the selection.
+- Scheduling uses the parsed workbook Position value (all positions shift by one when the first sheet rail starts at 1) for all-carousel runs or when **Use sheet positions for selected carousels** is checked. Targeted Full Update also uses the selected sheet positions by default; uncheck the option to keep current positions. The final storefront order separately reserves slot 1 for Top 10.
 - Publish is verified after a reload. A success toast followed by a different saved order is a failure, not a completed update.
 
-Known explicit workbook aliases include WHC, Iggy and Mr. Krik, Watchmaker, and the demonstrated Cinderella spelling variant. Other unresolved spellings require a workbook correction.
+Known explicit workbook aliases include WHC, Iggy and Mr. Krik, Watchmaker, and the demonstrated Cinderella spelling variant. Empty searches also use the staged cleanup and trailing-word fallbacks described below.
 
 ## Privacy
 
@@ -86,11 +86,11 @@ Package on the matching operating system. Runtime dependencies are locked and pr
 
 ## Release Every Edit
 
-The app has its own version line, separate from the skill's v2.x versions. V1.15.0 is current; the next shipped edit is V1.16.0. VERSION is now canonical MAJOR.MINOR.PATCH; pre-1.12 tags retain their original spelling. V1.10 passed preflight but was not published: its release was cancelled to incorporate the selected-position default; its tag is retained. V1.2 was an unpublished validation tag. V1.8 reads ordinal and title text separately, waits for the requested editor identity, and reloads Overview before each run to discard previous unsaved state. The public download site must use GitHub Pages, never ChatGPT Sites. The supplied artwork in `Resources/app-logo.png` is shared by all platforms, the site, and browser favicon; `bash scripts/build_icons.sh` regenerates Mac/site icon sizes. Electron packaging converts the same original artwork for Windows/Linux.
+The app has its own version line, separate from the skill's v2.x versions. V1.16.0 is current; the next shipped edit is V1.17.0. VERSION is now canonical MAJOR.MINOR.PATCH; pre-1.12 tags retain their original spelling. V1.10 passed preflight but was not published: its release was cancelled to incorporate the selected-position default; its tag is retained. V1.2 was an unpublished validation tag. V1.8 reads ordinal and title text separately, waits for the requested editor identity, and reloads Overview before each run to discard previous unsaved state. The public download site must use GitHub Pages, never ChatGPT Sites. The supplied artwork in `Resources/app-logo.png` is shared by all platforms, the site, and browser favicon; `bash scripts/build_icons.sh` regenerates Mac/site icon sizes. Electron packaging converts the same original artwork for Windows/Linux.
 
-1. Run `python3 scripts/new_version.py 1.16.0` before the next release and update `release_notes.md` and the site's static download links.
+1. Run `python3 scripts/new_version.py 1.17.0` before the next release and update `release_notes.md` and the site's static download links.
 2. Build and test, commit the exact source, and push.
-3. Use the release workflow's manual dispatch to validate all platforms before tagging. Then tag that exact commit using the version in `VERSION` (currently `v1.15.0`) and push the tag.
+3. Use the release workflow's manual dispatch to validate all platforms before tagging. Then tag that exact commit using the version in `VERSION` (currently `v1.16.0`) and push the tag.
 4. GitHub Actions builds/tests all three platforms, creates a release with all installers plus SHA256 checksums, and only then deploys the matching GitHub Pages download site. A failing platform blocks publication. Old releases are retained.
 
 The download page reads per-platform release history from the public GitHub releases API and retains direct release links if that API is unavailable. `website/dist` is deployed to GitHub Pages by the release workflow (or a manual Pages dispatch), not immediately on every source push. A skill change is not automatically ported into the app; port and test applicable changes before shipping a new app version.
@@ -134,3 +134,11 @@ Each manifest record has its own version. The generator retains the newest verif
 ## V1.13.0 reliability audit
 
 See [audit findings and regression evidence](docs/audit_v1_13_0.md). Targeted carousel moves take a direct path, while publication verifies the entire storefront list, including extra rails. Scope edits invalidate old publication drafts and preserve the previous report. Catalog aliases and Unicode names work consistently across platforms. Content saves reject position 1 to protect Top 10, and malformed workbook cell references are rejected before parsing can overflow.
+
+### Catalog matching in V1.16
+
+A single catalog search result is accepted even when its display title differs from the workbook. Multiple results are resolved by the newest displayed release year, with unique exact-title / Season 1 resolution for tied or undated results. Indistinguishable ties are reported rather than picked arbitrarily.
+
+When a search returns no results, the app tries punctuation and short-prefix cleanup, removes a leading “the” or “a”, then removes one and two words from the right. No-result titles are reported individually; remaining matched titles in the same carousel are still saved after order and preservation checks. Duplicate pinned display names use a read-only same-session catalog lookup to match the selected ASIN to the rendered GTI identity. No credentials or catalog data are bundled in the app.
+
+When the first sheet rail starts at Column A position 1, every parsed position is increased by one, retaining gaps, so Top 10 remains at storefront position 1. The source workbook is unchanged. Sheets already starting at position 2 are unchanged.

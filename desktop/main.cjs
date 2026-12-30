@@ -33,7 +33,7 @@ function assertSlate() {
   const target = new URL(storefront), prefix = target.pathname.replace(/storefront\/overview$/, '');
   if (url.origin !== 'https://slate.amazon.com' || !url.pathname.startsWith(prefix)) throw Error('Sign in, then open the selected Slate storefront before running.');
 }
-const commands = new Set(['state', 'waitEditor', 'overviewSnapshot', 'verifySavedOrder', 'order', 'pins', 'titleCheck', 'endTitleMove', 'resume', 'cancel', 'open', 'overview', 'moveRail', 'search', 'choose', 'clearSearch', 'publishCarousel', 'schedule', 'publishStorefront', 'prepareTitleMove', 'titleDragState', 'titleKeyTarget', 'waitTitleStep', 'verifyTitleMove']);
+const commands = new Set(['state', 'waitEditor', 'overviewSnapshot', 'verifySavedOrder', 'order', 'pins', 'titleCheck', 'endTitleMove', 'resume', 'cancel', 'open', 'overview', 'moveRail', 'search', 'choose', 'clearSearch', 'publishCarousel', 'schedule', 'publishStorefront', 'prepareTitleMove', 'titleDragState', 'titleKeyTarget', 'waitTitleStep', 'verifyTitleMove','readyTitleDrop','catalogLookup','renderedCatalogIdentity']);
 async function sendTitleKey(key, cancelling = false) {
   assertSlate();
   if (!cancelling) engine.check();
@@ -43,7 +43,18 @@ async function sendTitleKey(key, cancelling = false) {
   guest.webContents.sendInputEvent({ type: 'keyDown', keyCode: keys[key] });
   guest.webContents.sendInputEvent({ type: 'keyUp', keyCode: keys[key] });
 }
-async function moveTitle(input) {
+async function moveTitle(input){
+  const original=await adapter.call('pins');
+  for(let attempt=0;attempt<3;attempt++){
+    try{return await titleMoveAttempt(input);}
+    catch(error){
+      engine.check();const observed=await adapter.call('pins');
+      if(attempt===2||!error.message.includes('Complete list did not verify')||JSON.stringify(observed.pins)!==JSON.stringify(original.pins)||JSON.stringify(observed.keys)!==JSON.stringify(original.keys))throw error;
+      engine.log(`Retrying an uncommitted title move after verifying the complete list is unchanged (attempt ${attempt+2}/3).`);await engine.pause(800);
+    }
+  }
+}
+async function titleMoveAttempt(input) {
   guest.webContents.focus();
   const move = await adapter.call('prepareTitleMove', input);
   if (move.source === move.position) return adapter.call('pins');
@@ -54,16 +65,33 @@ async function moveTitle(input) {
       await sendTitleKey(move.source > move.position ? 'ArrowUp' : 'ArrowDown');
       await adapter.call('waitTitleStep', { previous, position: move.source + (move.source > move.position ? -(i + 1) : i + 1) });
     }
+    await adapter.call('readyTitleDrop');
     await sendTitleKey('Space');
     return await adapter.call('verifyTitleMove', input);
   } catch (error) { try { await sendTitleKey('Escape', true); } catch {} throw error; }
   finally { await adapter.call('endTitleMove'); }
+}
+const identityCache=new Map();
+async function lookupCatalogIdentity(input){
+  if(selfTest)return adapter.call('renderedCatalogIdentity',input);
+  if(!/^B[A-Z0-9]{9}$/.test(input.asin||''))throw Error('Invalid catalog ASIN.');
+  if(identityCache.has(input.asin))return identityCache.get(input.asin);
+  const view=new WebContentsView({webPreferences:{session:guest.webContents.session,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,navigateOnDragDrop:false,backgroundThrottling:false}});
+  for(const eventName of ['will-navigate','will-redirect','will-frame-navigate'])view.webContents.on(eventName,event=>{if(!allowedNavigation(event.url))event.preventDefault();});
+  view.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  try{
+    await view.webContents.loadURL('https://slate.amazon.com/catalog/titles');
+    if(new URL(view.webContents.getURL()).origin!=='https://slate.amazon.com')throw Error('Catalog identity lookup requires sign-in');
+    const result=await view.webContents.executeJavaScript(`(async()=>{${driver}\nreturn window.ACU.catalogLookup(${JSON.stringify(input)});})()`);
+    identityCache.set(input.asin,result);return result;
+  }finally{view.webContents.close();}
 }
 const adapter = {
   publishDelay: selfTest ? 100 : 8000,
   async freshOverview() { await guest.webContents.loadURL(selfTest ? fixtureURL : storefront); },
   async call(command, input = {}) {
     assertSlate();
+    if(command==='lookupCatalogIdentity')return lookupCatalogIdentity(input);
     if (command === 'moveTitle') return moveTitle(input);
     if (!commands.has(command)) throw Error('Unknown browser operation.');
     return guest.webContents.executeJavaScript(`(async () => { ${driver}\n return await window.ACU[${JSON.stringify(command)}](${JSON.stringify(input)}); })()`);
@@ -192,7 +220,7 @@ async function action(event, command, input) {
 async function start() {
   version = (await fs.readFile(path.join(root, 'VERSION'), 'utf8')).trim();
   if (app.getVersion() !== version) throw Error('App and release versions differ.');
-  driver = await fs.readFile(path.join(root, 'Resources/slate_driver.js'), 'utf8');
+  driver = await fs.readFile(path.join(root, 'Resources/catalog_matching.js'), 'utf8') + '\n' + await fs.readFile(path.join(root, 'Resources/slate_driver.js'), 'utf8');
   if (!selfTest) try {
     const saved = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'preferences.json'), 'utf8'));
     if (validStorefront(saved.storefront)) storefront = saved.storefront;

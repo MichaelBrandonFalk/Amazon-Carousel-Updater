@@ -8,12 +8,13 @@
 <section class="warn"><h2>Titles not added — review these first</h2><p>Other matched titles in these carousels can still be updated. Existing titles are preserved.</p><button id="csv">Download titles not added (Excel CSV)</button><div id="skips" class="scroll skipped"></div></section>
 <section id="issues-section" class="bad"><h2>Other issues</h2><div id="issues" class="scroll issues"></div></section>
 <section><h2>Season 1 selections</h2><p class="muted">Selected when there was no unique exact title match and one Season 1 result matched the requested series.</p><div id="seasons" class="scroll"></div></section>
+<section><h2>Catalog selections</h2><p class="muted">The selected edition, release year, and search used. Check the carousel result to see whether it was saved.</p><div id="selections" class="scroll"></div></section>
 <details><summary>All carousel results</summary><div id="results" class="scroll"></div></details>
 <details><summary>Technical run log</summary><pre id="log"></pre></details>
 <script type="application/json" id="report-data">__REPORT_DATA__</script>
 <script>
 'use strict';
-const data=JSON.parse(document.getElementById('report-data').textContent),entries=data.entries||[],skips=entries.filter(e=>e.kind==='not_added'),issues=entries.filter(e=>e.kind==='issue'),seasons=entries.filter(e=>e.kind==='season1');
+const data=JSON.parse(document.getElementById('report-data').textContent),entries=data.entries||[],skips=entries.filter(e=>e.kind==='not_added'),issues=entries.filter(e=>e.kind==='issue'),seasons=entries.filter(e=>e.kind==='season1'),selections=entries.filter(e=>e.kind==='selection');
 const put=(id,value)=>{document.getElementById(id).textContent=value};
 put('context',[data.workbook,data.sheet,data.scope,'V'+data.version].filter(Boolean).join(' · '));put('run-status',data.status||'');
 put('skip-count',skips.length);put('issue-count',issues.length);put('save-count',data.saved||0);put('season-count',seasons.length);put('log',(data.logs||[]).join('\n'));
@@ -23,6 +24,7 @@ const skipRows=skips.map(e=>[e.position,e.carousel,e.title,e.reason,outcome(e)])
 table('skips',['Sheet position','Carousel','Title not added','Why it was skipped','Carousel result'],skipRows,'No titles were skipped.');
 table('issues',['Sheet position','Carousel','Title / step','Issue','Outcome'],issues.map(e=>[e.position,e.carousel||'Run',e.title||'(carousel)',e.reason,outcome(e)]),'No other issues were reported.');
 table('seasons',['Sheet position','Carousel','Requested title','Selected catalog title','Carousel result'],seasons.map(e=>[e.position,e.carousel,e.title,e.resolved,outcome(e)]),'No Season 1 fallback was used.');
+table('selections',['Position','Carousel','Requested title','Search used','Selected title','Year','ASIN','Selection reason','Carousel result'],selections.map(e=>[e.position,e.carousel,e.title,e.query,e.resolved,e.year||'',e.asin,e.reason,outcome(e)]),'No catalog searches were needed.');
 table('results',['Sheet position','Carousel','Result'],(data.rails||[]).map(r=>[r.position,r.name,(data.statuses||{})[r.name]||'Not processed']),'No carousel results.');
 document.getElementById('csv').disabled=!skips.length;
 document.getElementById('csv').onclick=()=>{const safe=value=>{let s=String(value??'');if(/^[=+\-@\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};const lines=[['Sheet position','Carousel','Title not added','Reason','Carousel result'],...skipRows].map(row=>row.map(safe).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob(['\ufeff'+lines],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='titles-not-added.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};

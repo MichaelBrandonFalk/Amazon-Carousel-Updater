@@ -19,6 +19,10 @@ extension AppController {
             guard let fixture = Bundle.main.url(forResource: "slate_fixture", withExtension: "html") else { throw AppFailure("Missing synthetic fixture") }
             webView.loadFileURL(fixture, allowingReadAccessTo: fixture.deletingLastPathComponent())
             _ = try await waitForState("overview")
+            _ = try await webView.evaluateJavaScript("renderCatalogLookup()")
+            let joined = try await call("catalogLookup", ["asin": "B000000103"])
+            guard joined["key"] as? String == "amzn1.dv.gti.00000000-0000-4000-8000-000000000103" else { throw AppFailure("Rendered ASIN to GTI lookup failed") }
+            _ = try await webView.evaluateJavaScript("history.replaceState({},'',location.pathname);renderOverview()")
             guard moveSelected.state == .on else { throw AppFailure("Selected positions must default on") }
             scopePopup.selectItem(at: 1); scopeChanged()
             let normalSize = window.frame.size
@@ -55,6 +59,26 @@ extension AppController {
             testOnly = false
             guard saveBlocked else { throw AppFailure("Workbook test mode did not block saves") }
             _ = try await webView.evaluateJavaScript("renderEditor('Romance')")
+            for (requested, expected) in [("Model Builder", "Model Builder: The Story"), ("Synthetic Book", "Synthetic Book"), ("VT: Little Ones Can Do Big Things Too!", "Little Ones Can Do Big Things Too"), ("The Two Synthetic Thieves", "Two Synthetic Thieves"), ("Christmas Wrapped in Loe", "Christmas Wrapped in Love"), ("The Redemption of Hnery Myers", "The Redemption of Henry Example")] {
+                let result = try await call("search", ["title": requested])
+                let match = (result["matches"] as? [[String: Any]])?.first
+                guard match?["title"] as? String == expected else { throw AppFailure("Search fallback failed: \(requested)") }
+                if requested == "Synthetic Book", match?["year"] as? Int != 2025 { throw AppFailure("Newest edition was not selected") }
+            }
+            _ = try await webView.evaluateJavaScript("window.fixtureOriginalPins=data.pins.Romance;data.pins.Romance=['Synthetic Book','Existing A','Synthetic Book','Existing B','Existing C'];data.pinKeys={Romance:['synthetic-book-old','Existing A','synthetic-book-new','Existing B','Existing C']};renderEditor('Romance')")
+            let duplicateSearch = try await call("search", ["title": "Synthetic Book"])
+            let asin = (duplicateSearch["matches"] as? [[String: Any]])!.first!["asin"] as! String
+            let identity = try await call("lookupCatalogIdentity", ["asin": asin])
+            let duplicateBefore = try await call("pins")
+            _ = try await call("moveTitle", ["title": "Synthetic Book", "key": identity["key"]!, "position": 0])
+            let duplicateCheck = try await call("titleCheck", ["before": duplicateBefore["pins"]!, "targets": ["Synthetic Book"], "beforeKeys": duplicateBefore["keys"]!, "targetKeys": [identity["key"]!]])
+            guard duplicateCheck["ok"] as? Bool == true else { throw AppFailure("Duplicate catalog edition move failed") }
+            _ = try await webView.evaluateJavaScript("data.pins.Romance=window.fixtureOriginalPins;delete data.pinKeys;renderEditor('Romance')")
+            _ = try await webView.evaluateJavaScript("window.fixtureIgnoreNextDrop=true")
+            _ = try await call("moveTitle", ["title": "Existing A", "position": 1])
+            let retryPins = try await call("pins")["pins"] as? [String] ?? []
+            guard retryPins[1] == "Existing A" else { throw AppFailure("Unchanged no-op drop was not safely retried") }
+            _ = try await webView.evaluateJavaScript("renderEditor('Romance')")
             let seasonResult = try await call("search", ["title": "Seasoned Show"])
             guard seasonResult["matchType"] as? String == "season1", (seasonResult["matches"] as? [[String: Any]])?.first?["title"] as? String == "Seasoned Show - Season 1" else { throw AppFailure("Unique Season 1 fallback did not resolve") }
             _ = try await call("choose", ["title": "Seasoned Show - Season 1"])
@@ -73,6 +97,9 @@ extension AppController {
             _ = try await webView.evaluateJavaScript("window.fixtureRowHandle=true;window.fixtureTransientDrop=true;window.fixtureAvailabilityNote=true;renderEditor('Romance')")
             _ = try await call("prepareTitleMove", ["title": "Existing A", "position": 1])
             guard (try await webView.evaluateJavaScript("document.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:100}))")) as? Bool == false else { throw AppFailure("Wheel input was not blocked during a move") }
+            let keyboardClick = try await webView.evaluateJavaScript("document.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:0}))") as? Bool
+            let pointerClick = try await webView.evaluateJavaScript("document.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1}))") as? Bool
+            guard keyboardClick == true, pointerClick == false else { throw AppFailure("Input guard blocked keyboard completion or allowed pointer clicks during a move") }
             _ = try await call("endTitleMove")
             guard (try await webView.evaluateJavaScript("document.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:100}))")) as? Bool == true else { throw AppFailure("Input was not restored after a move") }
             _ = try await call("moveTitle", ["title": "Existing A", "position": 1])

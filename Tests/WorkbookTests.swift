@@ -7,7 +7,19 @@ struct WorkbookTests {
         let sheets = try WorkbookReader(url: folder.appendingPathComponent("valid.xlsx")).sheets()
         precondition(sheets.count == 1, "Hidden sheets must not be offered")
         let rails = sheets[0].rails
-        precondition(rails.map(\.position) == [1, 2, 3], "Positions must sort numerically")
+        precondition(rails.map(\.position) == [2, 3, 4], "Positions must sort numerically")
+        for (filename, expected) in [("shift_gaps.xlsx", [2, 6, 10]), ("no_shift.xlsx", [2, 5, 9])] {
+            let url = folder.appendingPathComponent(filename)
+            let original = try Data(contentsOf: url)
+            for _ in 0..<2 {
+                let parsed = try WorkbookReader(url: url).sheets()
+                precondition(parsed[0].rails.map(\.position) == expected, "Shift once, preserving gaps")
+            }
+            let after = try Data(contentsOf: url)
+            precondition(after == original, "Workbook bytes must remain unchanged")
+        }
+        do { _ = try WorkbookReader(url: folder.appendingPathComponent("shift_overflow.xlsx")).sheets(); fatalError("Shift overflow accepted") }
+        catch { precondition(error.localizedDescription.contains("shifted position exceeds 1000")) }
         precondition(rails[0].name == "Romance", "Shared string names must resolve")
         precondition(rails[1].titles == ["Alpha & Beta", "Second Title"], "Inline XML, whitespace, declared title limit")
         precondition(rails[2].dynamic && rails[2].skipContent, "Dynamic rails must skip content edits")

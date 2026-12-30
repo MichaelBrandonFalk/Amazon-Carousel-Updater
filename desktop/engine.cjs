@@ -105,34 +105,62 @@ class Engine {
     const savePosition = orderBefore ? orderBefore.findIndex(n => normalize(n) === normalize(rail.name)) + 1 : rail.position;
     if (!Number.isInteger(savePosition) || savePosition < 2 || savePosition > 1000) throw Error('Position 1 is reserved for Top 10; use a valid carousel position from 2 to 1000.');
     this.statuses[rail.name] = 'Checking'; this.emit(); await this.open(rail, !!orderBefore);
-    const before = (await this.call('pins')).pins, targets = [], additions = [];
+    const snapshot = await this.call('pins'), before = snapshot.pins, targets = [], additions = [];
+    const beforeKeys = Array.isArray(snapshot.keys) && snapshot.keys.length===before.length && snapshot.keys.every(Boolean) && new Set(snapshot.keys).size===before.length ? snapshot.keys : null;
+    let workingKeys=beforeKeys?.slice(); const targetKeys=[], additionKeys=[];
     let working = before.slice(); const warningStart = this.unresolved.length;
     for (const title of rail.titles) {
-      let existing;
+      let existing, existingProblem = "";
       try { existing = resolveExisting(title, working); }
-      catch (error) { await this.unresolvedTitle(rail, title, error.message); continue; }
+      catch (error) { existingProblem = error.message; }
       if (existing) {
         if (targets.includes(existing)) { await this.unresolvedTitle(rail, title, 'duplicates an already matched title'); continue; }
-        targets.push(existing);
+        targets.push(existing); if(workingKeys)targetKeys.push(workingKeys[working.indexOf(existing)]);
         if (normalize(existing) !== normalize(title)) this.log(`${rail.name}: ${title} -> ${existing}`);
       } else {
         let result;
         try { result = await this.call('search', { title: aliases[normalize(title)] || title }); }
         catch (error) { this.check(); await this.unresolvedTitle(rail, title, error.message); continue; }
         if (result.matches.length !== 1) {
-          await this.unresolvedTitle(rail, title, result.reason || 'no unique catalog match'); continue;
+          await this.unresolvedTitle(rail, title, [existingProblem, result.reason || 'no unique catalog match'].filter(Boolean).join('; ')); continue;
         }
         const match = result.matches[0].title;
+        const record = result.matches[0];
+        if (result.query) {
+          this.entries.push({kind:'selection',position:rail.position,carousel:rail.name,title,resolved:match,query:result.query,year:record.year||'',asin:record.asin||'',reason:result.reason||result.matchType});
+          this.log(`${rail.name}: catalog selected ${match}${record.year ? ' ('+record.year+')' : ''} using “${result.query}” — ${result.reason||result.matchType}.`);
+        }
+        const pinned=working.map((name,index)=>({name,index})).filter(pin=>normalize(pin.name)===normalize(match));
+        let selectedKey='';
+        if(pinned.length>1){
+          try {
+            if(!workingKeys)throw Error('Pinned catalog identities are unavailable');
+            const identity=await this.call('lookupCatalogIdentity',{asin:record.asin});
+            selectedKey=identity.key;
+            if(!selectedKey)throw Error('Catalog did not identify the selected ASIN');
+          } catch(error){this.check();await this.unresolvedTitle(rail,title,error.message);continue;}
+        }
+        const resolvedIndex=selectedKey ? workingKeys.indexOf(selectedKey) : pinned.length===1 ? pinned[0].index : -1;
+        if(resolvedIndex>=0){
+          const resolved=working[resolvedIndex];
+          if(workingKeys ? targetKeys.includes(workingKeys[resolvedIndex]) : targets.includes(resolved)){await this.unresolvedTitle(rail,title,'duplicates an already matched title');continue;}
+          targets.push(resolved);if(workingKeys)targetKeys.push(workingKeys[resolvedIndex]);continue;
+        }
         if (targets.includes(match)) { await this.unresolvedTitle(rail, title, 'duplicates an already matched title'); continue; }
-        try { await this.call('choose', { title: match }); }
+        try { await this.call('choose', { title: match, ...(record.asin ? {asin:record.asin} : {}) }); }
         catch (error) {
           this.check();
           const observed = (await this.call('pins')).pins;
           if (JSON.stringify(observed) === JSON.stringify(working)) { await this.unresolvedTitle(rail, title, error.message); continue; }
           if (JSON.stringify(observed) !== JSON.stringify([...working, match])) throw Error(`${rail.name}: uncertain title addition; no carousel was saved.`);
         }
-        const observed = (await this.call('pins')).pins;
+        const observedSnapshot=await this.call('pins'), observed = observedSnapshot.pins;
         if (JSON.stringify(observed) !== JSON.stringify([...working, match])) throw Error(`${rail.name}: added title inventory did not verify; no carousel was saved.`);
+        if(workingKeys){
+          const keys=observedSnapshot.keys;
+          if(!Array.isArray(keys)||JSON.stringify(keys.slice(0,-1))!==JSON.stringify(workingKeys)||!keys.at(-1)||workingKeys.includes(keys.at(-1))||(selectedKey&&keys.at(-1)!==selectedKey))throw Error('Added catalog identity did not verify; no carousel was saved.');
+          workingKeys=keys;targetKeys.push(keys.at(-1));additionKeys.push(keys.at(-1));
+        }
         working = observed; targets.push(match); additions.push(match);
         this.log(`${rail.name}: added ${match}.`);
         if (result.matchType === 'season1') {
@@ -146,23 +174,24 @@ class Engine {
       this.statuses[rail.name] = 'No matched titles'; this.log(`${rail.name}: no titles matched; carousel unchanged.`);
       await this.call('clearSearch'); await this.overview(); return;
     }
-    if (JSON.stringify(before.slice(0, targets.length)) === JSON.stringify(targets)) {
+    if (!additions.length && JSON.stringify(before.slice(0, targets.length)) === JSON.stringify(targets) && (!beforeKeys || JSON.stringify(beforeKeys.slice(0,targetKeys.length))===JSON.stringify(targetKeys))) {
       this.statuses[rail.name] = partial ? 'Correct (partial)' : 'Already correct'; this.log(`${rail.name}: matched titles already correct${partial ? '; unresolved titles reported' : ''}.`);
       await this.call('clearSearch'); await this.overview(); return;
     }
-    if (new Set(targets.map(normalize)).size !== targets.length) throw Error(`Two workbook titles resolve to the same catalog title on ${rail.name}.`);
+    if (new Set(beforeKeys ? targetKeys : targets.map(normalize)).size !== targets.length) throw Error(`Two workbook titles resolve to the same catalog title on ${rail.name}.`);
     this.statuses[rail.name] = 'Updating'; this.emit();
     await this.call('clearSearch');
     this.phase = 'reorder';
     for (const [position, title] of targets.entries()) {
-      const source = working.indexOf(title);
+      const source = workingKeys ? workingKeys.indexOf(targetKeys[position]) : working.indexOf(title);
       if (source < 0) throw Error('Target title disappeared before reordering.');
       if (source === position) continue;
       this.activeTitle = title;
-      await this.call('moveTitle', { title, position });
+      await this.call('moveTitle', { title, position, ...(workingKeys?{key:targetKeys[position]}:{}) });
       working.splice(position, 0, working.splice(source, 1)[0]);
+      if(workingKeys)workingKeys.splice(position,0,workingKeys.splice(source,1)[0]);
     }
-    const validation = { before, targets, additions };
+    const validation = { before, targets, additions, ...(beforeKeys?{beforeKeys,targetKeys,additionKeys}:{}) };
     const checked = await this.call('titleCheck', validation);
     if (!checked.ok) throw Error(`${rail.name}: ${checked.detail}. No carousel was saved.`);
     if (checked.pins.length < 5) {
@@ -224,8 +253,7 @@ class Engine {
       let target;
       if (this.preservePositions) { target = null; this.staged = null; }
       else {
-        if (targeted) target = await this.stageSelected(remaining);
-        else { target = await this.stage([reservedRail, ...remaining.map(r => r.name)]); }
+        target = await this.stageSelected(remaining);
         this.staged = (await this.call('state')).publishEnabled ? target : null;
       }
       this.progress = 100; this.status = this.preservePositions ? (this.positionIssue ? 'Selected content complete - review changed storefront order' : 'Selected content updates complete - storefront order preserved') : (this.staged ? 'Order verified - ready to publish' : 'Complete - order already matches');

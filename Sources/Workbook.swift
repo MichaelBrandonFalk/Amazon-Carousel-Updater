@@ -265,6 +265,11 @@ final class WorkbookReader {
             if !dynamic && Set(titles.map(normalized)).count != titles.count { throw AppFailure("\(name) has duplicate leading title targets.") }
             rails.append(Rail(position: position, name: name, titles: dynamic ? [] : titles, dynamic: dynamic))
         }
-        return rails.sorted { $0.position < $1.position }
+        let sorted = rails.sorted { $0.position < $1.position }
+        if sorted.first?.position == 1 {
+            guard sorted.allSatisfy({ $0.position < 1000 }) else { throw AppFailure("\(sheetName): shifted position exceeds 1000.") }
+            return sorted.map { Rail(position: $0.position + 1, name: $0.name, titles: $0.titles, dynamic: $0.dynamic) }
+        }
+        return sorted
     }
 }

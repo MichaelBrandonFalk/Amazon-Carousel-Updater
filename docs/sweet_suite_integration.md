@@ -4,16 +4,16 @@
 - Name: Amazon Carousel Updater
 - Manifest: https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/sweet-suite-release.json
 - Download page: https://michaelbrandonfalk.github.io/Amazon-Carousel-Updater/
-- Canonical release source: VERSION (1.13.0); next minor release 1.14.0.
+- Canonical release source: VERSION (1.16.0); next minor release 1.17.0.
 - Edition: one app; no variant field is needed.
 
 ## Installed identity and detection
 
 | Platform | Stable installed identity | Installed name / executable | Version metadata |
 | --- | --- | --- | --- |
-| macOS universal | CFBundleIdentifier = com.mbf.amazoncarouselupdater | Amazon Carousel Updater V1.13.0.app; executable Contents/MacOS/CarouselUpdater | CFBundleShortVersionString and CFBundleVersion: 1.13.0 |
-| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.13.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion: 1.13.0; executable ProductVersion: 1.13.0.0 (zero-padded native representation) |
-| Linux Mint amd64 DEB | Package amazon-carousel-updater | Desktop name Amazon Carousel Updater; executable amazon-carousel-updater | DEB Version and installed dpkg version: 1.13.0 (no Debian revision currently added) |
+| macOS universal | CFBundleIdentifier = com.mbf.amazoncarouselupdater | Amazon Carousel Updater V1.16.0.app; executable Contents/MacOS/CarouselUpdater | CFBundleShortVersionString and CFBundleVersion: 1.16.0 |
+| Windows x64 NSIS | GUID 2392c4a5-1d82-5a17-b6ce-56fed1155818; AppUserModelID com.mbf.amazoncarouselupdater | Uninstall DisplayName Amazon Carousel Updater 1.16.0; executable amazon-carousel-updater.exe | Uninstall DisplayVersion: 1.16.0; executable ProductVersion: 1.16.0.0 (zero-padded native representation) |
+| Linux Mint amd64 DEB | Package amazon-carousel-updater | Desktop name Amazon Carousel Updater; executable amazon-carousel-updater | DEB Version and installed dpkg version: 1.16.0 (no Debian revision currently added) |
 
 The Windows check accepts only the canonical three-part version or that exact version padded with a fourth zero; it rejects other numeric revisions. The sidecar and manifest always use the canonical three-part version.
 
@@ -27,9 +27,9 @@ The exact public V1.11 Mac ZIP was inspected: both Mac bundle version fields con
 
 ## Portable / installed layout
 
-All new packages carry the local JSON `{"appId":"amazon-carousel-updater","version":"1.13.0"}` beside the executable:
+All new packages carry the local JSON `{"appId":"amazon-carousel-updater","version":"1.16.0"}` beside the executable:
 
-- Mac ZIP: `Amazon Carousel Updater V1.13.0.app/Contents/MacOS/app-version.json`. This is inside the signed app bundle, adjacent to CarouselUpdater, not beside the outer .app directory.
+- Mac ZIP: `Amazon Carousel Updater V1.16.0.app/Contents/MacOS/app-version.json`. This is inside the signed app bundle, adjacent to CarouselUpdater, not beside the outer .app directory.
 - Windows installed NSIS app: `<install folder>\app-version.json`, beside amazon-carousel-updater.exe. There is no separate portable Windows ZIP/EXE distribution.
 - Linux installed DEB: `/opt/Amazon Carousel Updater/app-version.json`, beside amazon-carousel-updater. `/usr/bin/amazon-carousel-updater` resolves to that executable. There is no AppImage/tarball distribution.
 
